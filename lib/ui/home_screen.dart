@@ -1,0 +1,154 @@
+import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
+
+import '../state/scraper_state.dart';
+import 'results_screen.dart';
+import 'settings_screen.dart';
+
+class HomeScreen extends StatefulWidget {
+  const HomeScreen({super.key});
+
+  @override
+  State<HomeScreen> createState() => _HomeScreenState();
+}
+
+class _HomeScreenState extends State<HomeScreen> {
+  final _queryCtrl = TextEditingController(text: 'coffee shops');
+  final _cityCtrl = TextEditingController(text: 'Dubai');
+  int _grid = 2;
+
+  @override
+  void dispose() {
+    _queryCtrl.dispose();
+    _cityCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _start() async {
+    final state = context.read<ScraperState>();
+    await state.run(_queryCtrl.text, _cityCtrl.text, grid: _grid);
+    if (!mounted) return;
+    Navigator.push(
+      context,
+      MaterialPageRoute(builder: (_) => const ResultsScreen()),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final state = context.watch<ScraperState>();
+
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('Maps Lead Kit'),
+        actions: [
+          IconButton(
+            tooltip: 'النتائج',
+            icon: const Icon(Icons.table_chart_outlined),
+            onPressed: () => Navigator.push(
+              context,
+              MaterialPageRoute(builder: (_) => const ResultsScreen()),
+            ),
+          ),
+          IconButton(
+            tooltip: 'الإعدادات',
+            icon: const Icon(Icons.tune),
+            onPressed: () => Navigator.push(
+              context,
+              MaterialPageRoute(builder: (_) => const SettingsScreen()),
+            ),
+          ),
+        ],
+      ),
+      body: ListView(
+        padding: const EdgeInsets.all(16),
+        children: [
+          TextField(
+            controller: _queryCtrl,
+            decoration: const InputDecoration(
+              labelText: 'نوع النشاط',
+              hintText: 'مثلاً: عيادات أسنان / مطاعم / صالونات',
+              border: OutlineInputBorder(),
+            ),
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: _cityCtrl,
+            decoration: const InputDecoration(
+              labelText: 'المدينة',
+              hintText: 'مثلاً: الرياض، دبي، القاهرة',
+              border: OutlineInputBorder(),
+            ),
+          ),
+          const SizedBox(height: 12),
+          DropdownButtonFormField<int>(
+            value: _grid,
+            decoration: const InputDecoration(
+              labelText: 'نطاق البحث (كلما زاد زادت النتائج)',
+              border: OutlineInputBorder(),
+            ),
+            items: const [
+              DropdownMenuItem(value: 1, child: Text('صغير — نقطة واحدة')),
+              DropdownMenuItem(value: 2, child: Text('متوسط — 4 نقاط')),
+              DropdownMenuItem(value: 3, child: Text('كبير — 9 نقاط')),
+            ],
+            onChanged: (v) => setState(() => _grid = v ?? 2),
+          ),
+          const SizedBox(height: 20),
+          if (state.running) ...[
+            LinearProgressIndicator(
+                value: state.progress > 0 ? state.progress : null),
+            const SizedBox(height: 8),
+            Text(state.status),
+            const SizedBox(height: 12),
+            OutlinedButton.icon(
+              onPressed: state.cancel,
+              icon: const Icon(Icons.stop_circle_outlined),
+              label: const Text('إيقاف المهمة'),
+            ),
+          ] else ...[
+            FilledButton.icon(
+              onPressed: _start,
+              icon: const Icon(Icons.search),
+              label: const Text('ابدأ الاستخراج'),
+            ),
+          ],
+          const SizedBox(height: 24),
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'النتائج الحالية: ' + state.leads.length.toString(),
+                    style: Theme.of(context).textTheme.titleMedium,
+                  ),
+                  const SizedBox(height: 6),
+                  Text(state.status),
+                  if (state.lastError != null) ...[
+                    const SizedBox(height: 6),
+                    Text(
+                      'تنبيه: ' + state.lastError!,
+                      style: const TextStyle(color: Colors.redAccent),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 12),
+          const Card(
+            child: Padding(
+              padding: EdgeInsets.all(12),
+              child: Text(
+                '💡 نصيحة: ابدأ بنطاق صغير لاختبار النتائج، ثم وسّع النطاق. '
+                'كلما زاد التأخير في الإعدادات قلّ خطر الحظر.',
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
