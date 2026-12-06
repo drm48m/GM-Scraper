@@ -24,6 +24,9 @@ jobs:
           channel: stable
           cache: true
 
+      - name: Cache Gradle packages
+        uses: gradle/actions/setup-gradle@v4
+
       - name: Generate Android platform
         run: |
           flutter create --project-name maps_lead_kit --platforms android --org com.gmscraper /tmp/app
@@ -35,8 +38,18 @@ jobs:
       - name: Install dependencies
         run: flutter pub get
 
-      - name: Build APK
-        run: flutter build apk --release
+      - name: Build APK (with retry)
+        run: |
+          for i in 1 2 3 4 5; do
+            echo "Build attempt: $i"
+            if flutter build apk --release; then
+              touch BUILD_OK
+              break
+            fi
+            echo "Attempt failed, waiting before retry..."
+            sleep 30
+          done
+          test -f BUILD_OK
 
       - name: Create Release and upload APK
         uses: ncipollo/release-action@v1
