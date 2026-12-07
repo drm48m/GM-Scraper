@@ -10,7 +10,7 @@ dependencies:
   flutter:
     sdk: flutter
   dio: ^5.4.0
-  flutter_inappwebview: ^6.1.5
+  flutter_inappwebview: ">=6.0.0 <6.1.4"
   provider: ^6.1.1
   share_plus: ^9.0.0
   path_provider: ^2.1.2
