@@ -185,9 +185,7 @@ class MapsClient {
       final lead = _fromWindow(text.substring(start, end));
       if (lead == null) continue;
       lead.title = name;
-      lead.placeId = href;
-      final cardCat = _categoryFromCard(card, name);
-      if (cardCat.isNotEmpty) lead.category = cardCat;
+      lead.placeId = key;
       out[key] = lead;
     }
 
@@ -255,7 +253,9 @@ class MapsClient {
         lead = _fromWindow(text.substring(start, end)) ?? Lead();
       }
       lead.title = name;
-      lead.placeId = key;
+      lead.placeId = href;
+      final cardCat = _categoryFromCard(card, name);
+      if (cardCat.isNotEmpty) lead.category = cardCat;
       out[key] = lead;
     }
     return out.values.toList();
