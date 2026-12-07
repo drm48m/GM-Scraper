@@ -39,7 +39,7 @@ class WebViewMapsScanner {
           if (!completer.isCompleted) completer.complete(null);
         }
       },
-      onReceivedError: (controller, url, code, message) {
+      onReceivedError: (controller, request, error) {
         if (!completer.isCompleted) completer.complete(null);
       },
     );
