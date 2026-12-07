@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 
 import '../models/lead.dart';
 import '../scraper/maps_client.dart';
+import '../scraper/maps_webview_scanner.dart';
 import '../scraper/site_scanner.dart';
 
 /// إعدادات المهمة القابلة للتعديل من شاشة الإعدادات.
@@ -11,6 +12,8 @@ class ScrapeSettings {
   bool withSocials = true;
   bool withTech = true;
   int maxSites = 200;
+  bool useWebViewFallback = true;
+  bool debugMode = true;
 }
 
 /// حالة التطبيق: يشغّل المهمة ويحدّث التقدم والنتائج.
@@ -23,6 +26,8 @@ class ScraperState extends ChangeNotifier {
   String status = 'جاهز للبدء';
   double progress = 0;
   String? lastError;
+  String debugReport = '';
+  String lastPageType = '';
 
   void refresh() {
     notifyListeners();
@@ -33,6 +38,8 @@ class ScraperState extends ChangeNotifier {
     running = true;
     cancelled = false;
     lastError = null;
+    debugReport = '';
+    lastPageType = '';
     leads.clear();
     progress = 0.02;
     status = 'تحديد موقع المدينة...';
@@ -76,12 +83,48 @@ class ScraperState extends ChangeNotifier {
           ')...';
       notifyListeners();
       try {
-        final found = await maps.search(
-          query.trim(),
-          lat: points[p][0] == 0 ? null : points[p][0],
-          lng: points[p][1] == 0 ? null : points[p][1],
-        );
-        for (final l in found) {
+        final lat = points[p][0] == 0 ? null : points[p][0];
+        final lng = points[p][1] == 0 ? null : points[p][1];
+        var outcome = await maps.search(query.trim(), lat: lat, lng: lng);
+        lastPageType = outcome.pageType;
+        if (settings.debugMode) {
+          debugReport = debugReport +
+              '--- نقطة ' +
+              (p + 1).toString() +
+              ' ---\n' +
+              outcome.debugSummary +
+              '\n';
+        }
+
+        if (outcome.leads.isEmpty &&
+            settings.useWebViewFallback &&
+            !cancelled) {
+          status = 'المحرك الاحتياطي WebView (نقطة ' +
+              (p + 1).toString() +
+              ')...';
+          notifyListeners();
+          final url = MapsClient.buildSearchUrl(query.trim(), lat: lat, lng: lng);
+          final html = await WebViewMapsScanner().fetchRenderedHtml(url);
+          if (html != null && html.isNotEmpty) {
+            final webLeads = maps.parseHtml(html);
+            outcome = ScrapeOutcome(
+              leads: webLeads,
+              pageType: webLeads.isEmpty ? 'no-data (WebView)' : 'ok (WebView)',
+              debugSummary: 'WebView: length=' +
+                  html.length.toString() +
+                  ' | leads=' +
+                  webLeads.length.toString(),
+            );
+            lastPageType = outcome.pageType;
+            if (settings.debugMode) {
+              debugReport = debugReport + outcome.debugSummary + '\n';
+            }
+          } else if (settings.debugMode) {
+            debugReport = debugReport + 'WebView: فشل تحميل الصفحة\n';
+          }
+        }
+
+        for (final l in outcome.leads) {
           final key =
               l.placeId.isNotEmpty ? l.placeId : (l.title + '|' + l.phone);
           if (seen.add(key)) leads.add(l);
@@ -120,9 +163,15 @@ class ScraperState extends ChangeNotifier {
       leads.sort((a, b) => b.intentScore.compareTo(a.intentScore));
     }
 
-    status = cancelled
-        ? 'أُلغيت المهمة'
-        : ('تم بنجاح ✅ — ' + leads.length.toString() + ' نتيجة');
+    if (cancelled) {
+      status = 'أُلغيت المهمة';
+    } else if (leads.isEmpty) {
+      status = 'صفر نتائج — نوع الصفحة: ' +
+          lastPageType +
+          ' — شارك تقرير التشخيص';
+    } else {
+      status = 'تم بنجاح ✅ — ' + leads.length.toString() + ' نتيجة';
+    }
     progress = 1;
     running = false;
     notifyListeners();

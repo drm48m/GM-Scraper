@@ -1,5 +1,9 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:provider/provider.dart';
+import 'package:share_plus/share_plus.dart';
 
 import '../state/scraper_state.dart';
 import 'results_screen.dart';
@@ -32,6 +36,13 @@ class _HomeScreenState extends State<HomeScreen> {
       context,
       MaterialPageRoute(builder: (_) => const ResultsScreen()),
     );
+  }
+
+  Future<void> _shareDebug(String report) async {
+    final dir = await getApplicationDocumentsDirectory();
+    final file = File(dir.path + '/debug_report.txt');
+    await file.writeAsString(report);
+    await Share.shareXFiles([XFile(file.path)], text: 'GM Scraper debug report');
   }
 
   @override
@@ -137,6 +148,13 @@ class _HomeScreenState extends State<HomeScreen> {
               ),
             ),
           ),
+          const SizedBox(height: 12),
+          if (state.debugReport.isNotEmpty)
+            OutlinedButton.icon(
+              onPressed: () => _shareDebug(state.debugReport),
+              icon: const Icon(Icons.bug_report_outlined),
+              label: const Text('مشاركة تقرير التشخيص'),
+            ),
           const SizedBox(height: 12),
           const Card(
             child: Padding(

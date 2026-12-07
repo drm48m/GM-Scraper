@@ -16,6 +16,19 @@ class RateLimitedException implements Exception {
   String toString() => message;
 }
 
+/// نتيجة البحث + معلومات تشخيصية (للتصحيح عند صفر نتائج).
+class ScrapeOutcome {
+  final List<Lead> leads;
+  final String pageType;
+  final String debugSummary;
+
+  const ScrapeOutcome({
+    required this.leads,
+    required this.pageType,
+    required this.debugSummary,
+  });
+}
+
 /// قلب التطبيق: يجلب نتائج البحث من واجهة Google Maps الويب
 /// ويحوّلها إلى قائمة Leads بدون أي API key.
 class MapsClient {
@@ -34,6 +47,8 @@ class MapsClient {
               'Accept-Language': 'en-US,en;q=0.9',
               'Accept':
                   'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+              'Cookie':
+                  'CONSENT=YES+cb.20240301-08-p0.en+FX+667; SOCS=CAI',
             },
             responseType: ResponseType.plain,
             followRedirects: true,
@@ -64,8 +79,7 @@ class MapsClient {
     ];
   }
 
-  /// صفحة نتائج بحث واحدة -> قائمة Leads.
-  Future<List<Lead>> search(String query, {double? lat, double? lng}) async {
+  static String buildSearchUrl(String query, {double? lat, double? lng}) {
     final q = Uri.encodeComponent(query);
     var url = 'https://www.google.com/maps/search/' + q + '?hl=en&gl=us';
     if (lat != null && lng != null) {
@@ -76,7 +90,12 @@ class MapsClient {
           lng.toString() +
           '&z=13';
     }
+    return url;
+  }
 
+  /// صفحة نتائج بحث واحدة -> نتائج + تشخيص.
+  Future<ScrapeOutcome> search(String query, {double? lat, double? lng}) async {
+    final url = buildSearchUrl(query, lat: lat, lng: lng);
     final resp = await _dio.get(url);
     final html = resp.data.toString();
 
@@ -87,26 +106,61 @@ class MapsClient {
     }
 
     await Future.delayed(delay);
-    return _parse(html);
+
+    if (html.contains('Before you continue') ||
+        html.contains('consent.google.com')) {
+      return ScrapeOutcome(
+        leads: const [],
+        pageType: 'consent',
+        debugSummary: 'consent page | length=' + html.length.toString(),
+      );
+    }
+
+    final leads = parseHtml(html);
+    final normalized = _normalizeEscapes(html);
+    final chij = RegExp(r'ChIJ[\w\-]{8,}').allMatches(normalized).length;
+    final placeUrls = RegExp(r'/maps/place/').allMatches(normalized).length;
+    final tailLen = normalized.length < 400 ? 0 : normalized.length - 400;
+    final summary = 'length=' +
+        html.length.toString() +
+        ' | ChIJ=' +
+        chij.toString() +
+        ' | placeUrls=' +
+        placeUrls.toString() +
+        ' | leads=' +
+        leads.length.toString() +
+        '\n tail: ' +
+        normalized.substring(tailLen);
+    return ScrapeOutcome(
+      leads: leads,
+      pageType: leads.isEmpty ? 'no-data' : 'ok',
+      debugSummary: summary,
+    );
   }
 
-  String _unescape(String s) {
+  String _normalizeEscapes(String s) {
     return s
         .replaceAll(r'\/', '/')
         .replaceAll(r'\"', '"')
+        .replaceAll(r'\u0022', '"')
+        .replaceAll(r'\x22', '"')
+        .replaceAll(r'\u0027', "'")
+        .replaceAll(r'\x27', "'")
         .replaceAll(r'\u003d', '=')
-        .replaceAll(r'\u0026', '&');
+        .replaceAll(r'\x3d', '=')
+        .replaceAll(r'\u0026', '&')
+        .replaceAll(r'\x26', '&');
   }
 
   /// يبني القائمة عبر البحث عن معرفات الأماكن (ChIJ...) في صفحة النتائج،
   /// ثم يستخرج حقول كل مكان من محيطه النصي.
-  List<Lead> _parse(String html) {
-    final text = _unescape(html);
-    final idRe = RegExp(r'"(ChIJ[\w\-]{8,})"');
+  List<Lead> parseHtml(String html) {
+    final text = _normalizeEscapes(html);
+    final idRe = RegExp(r'ChIJ[\w\-]{8,}');
     final out = <String, Lead>{};
 
     for (final m in idRe.allMatches(text)) {
-      final id = m.group(1)!;
+      final id = m.group(0)!;
       if (out.containsKey(id)) continue;
       final start = max(0, m.start - 5000);
       final end = min(text.length, m.end + 3000);
@@ -114,6 +168,15 @@ class MapsClient {
       if (lead != null) {
         lead.placeId = id;
         out[id] = lead;
+      }
+    }
+    if (out.isEmpty) {
+      // خطة بديلة: استخراج الأسماء من روابط الأماكن /maps/place/
+      final urlRe =
+          RegExp(r'/maps/place/([^/]+)/@(-?\d+\.\d+),(-?\d+\.\d+)');
+      for (final m in urlRe.allMatches(text)) {
+        final name = Uri.decodeComponent(m.group(1)!.replaceAll('+', ' '));
+        out[m.group(0)!] = Lead(title: name);
       }
     }
     return out.values.where((l) => l.title.isNotEmpty).toList();
@@ -134,15 +197,23 @@ class MapsClient {
 
     final website = pick(
       (s) =>
-          (s.startsWith('http') || s.startsWith('//')) &&
+          (s.startsWith('http') ||
+              s.startsWith('//') ||
+              s.startsWith('www.')) &&
           !s.contains('google') &&
           !s.contains('gstatic') &&
           !s.contains('ggpht') &&
           !s.contains('schema.org'),
     );
 
-    final phoneMatch = RegExp(r'"(\+\d{6,15})"').firstMatch(w);
-    final phone = phoneMatch == null ? '' : phoneMatch.group(1)!;
+    var phone = '';
+    final pm1 = RegExp(r'"\+(\d{6,15})"').firstMatch(w);
+    if (pm1 != null) {
+      phone = '+' + pm1.group(1)!;
+    } else {
+      final pm2 = RegExp(r'[^\d]\+(\d{8,15})[^\d]').firstMatch(w);
+      if (pm2 != null) phone = '+' + pm2.group(1)!;
+    }
 
     bool looksLikeName(String s) {
       if (s.length < 3 || s.length > 90) return false;
