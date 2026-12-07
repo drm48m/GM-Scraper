@@ -11,8 +11,9 @@ class WebViewMapsScanner {
 
   Future<String?> fetchRenderedHtml(
     String url, {
-    Duration timeout = const Duration(seconds: 35),
+    Duration timeout = const Duration(seconds: 60),
     Duration settle = const Duration(seconds: 3),
+    int scrollRounds = 8,
   }) async {
     final completer = Completer<String?>();
     late final HeadlessInAppWebView headless;
@@ -29,6 +30,17 @@ class WebViewMapsScanner {
       onLoadStop: (controller, url) async {
         // انتظر قليلاً لتنزّل البيانات الديناميكية داخل الصفحة
         await Future.delayed(settle);
+        // تمرير تلقائي داخل قائمة النتائج لتحميل كل الدفعات
+        const scrollJs =
+            "(function(){var f=document.querySelector('div[role=feed]');"
+            "if(f){f.scrollBy(0,4000);return 'feed';}"
+            "window.scrollBy(0,4000);return 'win';})()";
+        for (var i = 0; i < scrollRounds; i++) {
+          try {
+            await controller.evaluateJavascript(source: scrollJs);
+          } catch (_) {}
+          await Future.delayed(const Duration(milliseconds: 1200));
+        }
         try {
           final html = await controller.evaluateJavascript(
               source: 'document.documentElement.outerHTML');

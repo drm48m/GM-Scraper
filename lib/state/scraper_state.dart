@@ -29,7 +29,7 @@ class ScraperState extends ChangeNotifier {
   String debugReport = '';
   String lastPageType = '';
 
-  void refresh() {
+  void refresh() { // v1.0.1
     notifyListeners();
   }
 
@@ -85,25 +85,15 @@ class ScraperState extends ChangeNotifier {
       try {
         final lat = points[p][0] == 0 ? null : points[p][0];
         final lng = points[p][1] == 0 ? null : points[p][1];
-        var outcome = await maps.search(query.trim(), lat: lat, lng: lng);
-        lastPageType = outcome.pageType;
-        if (settings.debugMode) {
-          debugReport = debugReport +
-              '--- نقطة ' +
-              (p + 1).toString() +
-              ' ---\n' +
-              outcome.debugSummary +
-              '\n';
-        }
-
-        if (outcome.leads.isEmpty &&
-            settings.useWebViewFallback &&
-            !cancelled) {
-          status = 'المحرك الاحتياطي WebView (نقطة ' +
+        // WebView هو المحرك الأساسي (جوجل تتطلب JavaScript)
+        ScrapeOutcome outcome;
+        if (settings.useWebViewFallback && !cancelled) {
+          status = 'البحث عبر المتصفح المخفي WebView (نقطة ' +
               (p + 1).toString() +
               ')...';
           notifyListeners();
-          final url = MapsClient.buildSearchUrl(query.trim(), lat: lat, lng: lng);
+          final url =
+              MapsClient.buildSearchUrl(query.trim(), lat: lat, lng: lng);
           final html = await WebViewMapsScanner().fetchRenderedHtml(url);
           if (html != null && html.isNotEmpty) {
             final webLeads = maps.parseHtml(html);
@@ -115,13 +105,23 @@ class ScraperState extends ChangeNotifier {
                   ' | leads=' +
                   webLeads.length.toString(),
             );
-            lastPageType = outcome.pageType;
+          } else {
             if (settings.debugMode) {
-              debugReport = debugReport + outcome.debugSummary + '\n';
+              debugReport = debugReport + 'WebView: فشل تحميل الصفحة\n';
             }
-          } else if (settings.debugMode) {
-            debugReport = debugReport + 'WebView: فشل تحميل الصفحة\n';
+            outcome = await maps.search(query.trim(), lat: lat, lng: lng);
           }
+        } else {
+          outcome = await maps.search(query.trim(), lat: lat, lng: lng);
+        }
+        lastPageType = outcome.pageType;
+        if (settings.debugMode) {
+          debugReport = debugReport +
+              '--- نقطة ' +
+              (p + 1).toString() +
+              ' ---\n' +
+              outcome.debugSummary +
+              '\n';
         }
 
         for (final l in outcome.leads) {

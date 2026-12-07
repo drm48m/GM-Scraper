@@ -9,7 +9,7 @@ import '../state/scraper_state.dart';
 import 'results_screen.dart';
 import 'settings_screen.dart';
 
-class HomeScreen extends StatefulWidget {
+class HomeScreen extends StatefulWidget { // v1.0.1
   const HomeScreen({super.key});
 
   @override
@@ -51,7 +51,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Maps Lead Kit'),
+        title: const Text('GM Scraper'),
         actions: [
           IconButton(
             tooltip: 'النتائج',

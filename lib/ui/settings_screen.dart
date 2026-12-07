@@ -3,7 +3,7 @@ import 'package:provider/provider.dart';
 
 import '../state/scraper_state.dart';
 
-// GM Scraper — settings
+// GM Scraper - settings v1.0.1
 class SettingsScreen extends StatelessWidget {
   const SettingsScreen({super.key});
 
@@ -63,9 +63,9 @@ class SettingsScreen extends StatelessWidget {
             },
           ),
           SwitchListTile(
-            title: const Text('المحرك الاحتياطي WebView'),
+            title: const Text('محرك المتصفح المخفي (WebView)'),
             subtitle: const Text(
-                'إذا فشل الاستخراج السريع يعيد البحث بمتصفح مخفي (أبطأ لكنه أدق)'),
+                'الأساسي للنتائج — جوجل تتطلب JavaScript، بدونه لا توجد نتائج'),
             value: s.useWebViewFallback,
             onChanged: (v) {
               s.useWebViewFallback = v;

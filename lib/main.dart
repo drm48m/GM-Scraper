@@ -4,7 +4,7 @@ import 'package:provider/provider.dart';
 import 'state/scraper_state.dart';
 import 'ui/home_screen.dart';
 
-void main() {
+void main() { // v1.0.1
   runApp(const MapsLeadKitApp());
 }
 
@@ -16,7 +16,7 @@ class MapsLeadKitApp extends StatelessWidget {
     return ChangeNotifierProvider(
       create: (_) => ScraperState(),
       child: MaterialApp(
-        title: 'Maps Lead Kit',
+        title: 'GM Scraper',
         debugShowCheckedModeBanner: false,
         theme: ThemeData(
           useMaterial3: true,

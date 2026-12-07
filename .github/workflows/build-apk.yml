@@ -32,8 +32,10 @@ jobs:
           flutter create --project-name maps_lead_kit --platforms android --org com.gmscraper /tmp/app
           cp -r /tmp/app/android ./android
 
-      - name: Add INTERNET permission
-        run: sed -i 's#<manifest xmlns:android="http://schemas.android.com/apk/res/android">#<manifest xmlns:android="http://schemas.android.com/apk/res/android">\n    <uses-permission android:name="android.permission.INTERNET"/>#' android/app/src/main/AndroidManifest.xml
+      - name: Add INTERNET permission and set app label
+        run: |
+          sed -i 's#<manifest xmlns:android="http://schemas.android.com/apk/res/android">#<manifest xmlns:android="http://schemas.android.com/apk/res/android">\n    <uses-permission android:name="android.permission.INTERNET"/>#' android/app/src/main/AndroidManifest.xml
+          sed -i 's#android:label="[^"]*"#android:label="GM Scraper"#' android/app/src/main/AndroidManifest.xml
 
       - name: Install dependencies
         run: flutter pub get
@@ -58,12 +60,17 @@ jobs:
           done
           test -f BUILD_OK
 
+      - name: Name the APK
+        run: |
+          cp build/app/outputs/flutter-apk/app-release.apk "GM-Scraper-v1.0.1-build$GITHUB_RUN_NUMBER.apk"
+          ls -la *.apk
+
       - name: Create Release and upload APK
         uses: ncipollo/release-action@v1
         with:
-          tag: v1.0.0
-          name: GM Scraper v1.0.0
-          artifacts: build/app/outputs/flutter-apk/app-release.apk
-          allowUpdates: true
+          tag: v1.0.1-build${{ github.run_number }}
+          name: GM Scraper v1.0.1 (build ${{ github.run_number }})
+          artifacts: "GM-Scraper-v1.0.1-build*.apk"
+          allowUpdates: false
           generateReleaseNotes: true
-          body: "GM Scraper - Google Maps lead extractor for Android (Flutter)."
+          body: "GM Scraper v1.0.1 - WebView engine with real place names, auto-scroll for full results, GM Scraper branding, versioned APK naming."
