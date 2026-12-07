@@ -73,6 +73,16 @@ class SettingsScreen extends StatelessWidget {
             },
           ),
           SwitchListTile(
+            title: const Text('إثراء التفاصيل (هاتف + موقع)'),
+            subtitle: const Text(
+                'يزور صفحة كل شركة لجمع الهاتف والموقع والعنوان — أبطأ لكنه بيانات كاملة'),
+            value: s.enrichDetails,
+            onChanged: (v) {
+              s.enrichDetails = v;
+              state.refresh();
+            },
+          ),
+          SwitchListTile(
             title: const Text('الوضع التجريبي (Debug)'),
             subtitle: const Text('يسجّل تقرير تشخيص للمشاركة عند وجود مشكلة'),
             value: s.debugMode,

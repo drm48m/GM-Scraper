@@ -5,7 +5,7 @@ import 'package:dio/dio.dart';
 
 import '../models/lead.dart';
 
-/// ÙÙØ±ÙÙ Ø¹ÙØ¯ÙØ§ ØªØ¹ÙØ¯ Ø¬ÙØ¬Ù ØµÙØ­Ø© Ø­Ø¸Ø± ÙØ¤ÙØª (rate limit / CAPTCHA).
+/// يُرمى عندما تعيد جوجل صفحة حظر مؤقت (rate limit / CAPTCHA).
 class RateLimitedException implements Exception {
   final String message;
 
@@ -17,7 +17,7 @@ class RateLimitedException implements Exception {
   String toString() => message;
 }
 
-/// ÙØªÙØ¬Ø© Ø§ÙØ¨Ø­Ø« + ÙØ¹ÙÙÙØ§Øª ØªØ´Ø®ÙØµÙØ© (ÙÙØªØµØ­ÙØ­ Ø¹ÙØ¯ ØµÙØ± ÙØªØ§Ø¦Ø¬).
+/// نتيجة البحث + معلومات تشخيصية (للتصحيح عند صفر نتائج).
 class ScrapeOutcome {
   final List<Lead> leads;
   final String pageType;
@@ -30,8 +30,8 @@ class ScrapeOutcome {
   });
 }
 
-/// ÙÙØ¨ Ø§ÙØªØ·Ø¨ÙÙ: ÙØ¬ÙØ¨ ÙØªØ§Ø¦Ø¬ Ø§ÙØ¨Ø­Ø« ÙÙ ÙØ§Ø¬ÙØ© Google Maps Ø§ÙÙÙØ¨
-/// ÙÙØ­ÙÙÙÙØ§ Ø¥ÙÙ ÙØ§Ø¦ÙØ© Leads Ø¨Ø¯ÙÙ Ø£Ù API key.
+/// قلب التطبيق: يجلب نتائج البحث من واجهة Google Maps الويب
+/// ويحوّلها إلى قائمة Leads بدون أي API key.
 class MapsClient {
   static const String _userAgent =
       'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
@@ -58,7 +58,7 @@ class MapsClient {
           ),
         );
 
-  /// ØªØ­ÙÙÙ Ø§Ø³Ù ÙØ¯ÙÙØ© Ø¥ÙÙ Ø¥Ø­Ø¯Ø§Ø«ÙØ§Øª Ø¹Ø¨Ø± Nominatim (ÙØ¬Ø§ÙÙ ÙØ¨Ø¯ÙÙ ÙÙØªØ§Ø­).
+  /// تحويل اسم مدينة إلى إحداثيات عبر Nominatim (مجاني وبدون مفتاح).
   Future<List<double>?> geocode(String city) async {
     final dio = Dio(
       BaseOptions(
@@ -94,7 +94,7 @@ class MapsClient {
     return url;
   }
 
-  /// ØµÙØ­Ø© ÙØªØ§Ø¦Ø¬ Ø¨Ø­Ø« ÙØ§Ø­Ø¯Ø© -> ÙØªØ§Ø¦Ø¬ + ØªØ´Ø®ÙØµ.
+  /// صفحة نتائج بحث واحدة -> نتائج + تشخيص.
   Future<ScrapeOutcome> search(String query, {double? lat, double? lng}) async {
     final url = buildSearchUrl(query, lat: lat, lng: lng);
     final resp = await _dio.get(url);
@@ -163,9 +163,9 @@ class MapsClient {
         .replaceAll(r'\x26', '&');
   }
 
-  /// ÙØ³ØªØ®Ø±Ø¬ Ø§ÙØ£ÙØ§ÙÙ ÙÙ ØµÙØ­Ø© Ø§ÙÙØªØ§Ø¦Ø¬ Ø§ÙÙØ­ÙÙÙØ©.
-  /// Ø§ÙÙØµØ¯Ø± Ø§ÙØ£Ø³Ø§Ø³Ù: Ø±ÙØ§Ø¨Ø· /maps/place/ (Ø£Ø³ÙØ§Ø¡ Ø­ÙÙÙÙØ© ÙÙ Ø¬ÙØ¬Ù)Ø
-  /// ÙØ§ÙÙØ³Ø§Ø¹Ø¯: ÙØ¹Ø±ÙØ§Øª ChIJ ÙØ¹ ÙÙØªØ±Ø© ØµØ§Ø±ÙØ© Ø¶Ø¯ Ø§ÙØ±ÙÙØ² Ø§ÙØ¹Ø´ÙØ§Ø¦ÙØ©.
+  /// يستخرج الأماكن من صفحة النتائج المحمّلة.
+  /// المصدر الأساسي: روابط /maps/place/ (أسماء حقيقية من جوجل)،
+  /// والمساعد: معرفات ChIJ مع فلترة صارمة ضد الرموز العشوائية.
   List<Lead> parseHtml(String html) {
     final text = _normalizeEscapes(html);
     final out = <String, Lead>{};
@@ -185,7 +185,9 @@ class MapsClient {
       final lead = _fromWindow(text.substring(start, end));
       if (lead == null) continue;
       lead.title = name;
-      lead.placeId = key;
+      lead.placeId = href;
+      final cardCat = _categoryFromCard(card, name);
+      if (cardCat.isNotEmpty) lead.category = cardCat;
       out[key] = lead;
     }
 
@@ -207,7 +209,7 @@ class MapsClient {
     return out.values.where((l) => l.title.isNotEmpty).toList();
   }
 
-  /// Ø§ÙÙØµØ¯Ø± Ø§ÙÙÙØ«ÙÙ Ø§ÙÙØ­ÙØ¯ ÙÙØ£Ø³ÙØ§Ø¡: Ø±ÙØ§Ø¨Ø· Ø§ÙØ£ÙØ§ÙÙ + aria-label ÙÙ Ø§ÙØµÙØ­Ø© Ø§ÙÙØ­ÙÙÙØ©.
+  /// المصدر الموثوق الوحيد للأسماء: روابط الأماكن + aria-label من الصفحة المحمّلة.
   List<Lead> parseLinks(String linksJson, String html) {
     List<dynamic> list;
     try {
@@ -221,6 +223,7 @@ class MapsClient {
     for (final item in list) {
       final map = item is Map ? item : const {};
       final href = map['href'].toString();
+      final card = map['card'].toString();
       var name = map['aria'].toString().trim();
       double? lat;
       double? lng;
@@ -243,7 +246,7 @@ class MapsClient {
           (lat == null ? href : lat.toString() + ',' + lng.toString());
       if (out.containsKey(key)) continue;
 
-      // Ø¥Ø«Ø±Ø§Ø¡ Ø§ÙØ­ÙÙÙ ÙÙ ÙØ­ÙØ· Ø§ÙØ§Ø³Ù ÙÙ Ø§ÙØµÙØ­Ø©
+      // إثراء الحقول من محيط الاسم في الصفحة
       var lead = Lead();
       final idx = text.indexOf(name);
       if (idx >= 0) {
@@ -258,7 +261,7 @@ class MapsClient {
     return out.values.toList();
   }
 
-  /// ÙØ´Ù Ø£Ø³ÙØ§Ø¡ ÙÙØ§Ø³Ø§Øª CSS ÙØ«Ù VfPpkd-Djsh7e / MFHMle.
+  /// كشف أسماء كلاسات CSS مثل VfPpkd-Djsh7e / MFHMle.
   bool _looksLikeCssClass(String s) {
     if (s.contains(' ')) return false;
     if (s.contains('-') && RegExp(r'\d').hasMatch(s)) return true;
@@ -270,7 +273,23 @@ class MapsClient {
     return upper >= 3;
   }
 
-  /// ÙÙØªØ±Ø© Ø§ÙØ£Ø³ÙØ§Ø¡ Ø§ÙÙÙÙÙØ©: Ø§ÙØ±ÙÙØ² Ø§ÙØ¹Ø´ÙØ§Ø¦ÙØ© ÙØ§ÙÙÙÙ Ø§ÙÙÙØ·ÙÙØ© ÙØ§ÙÙØµÙØµ Ø§ÙÙÙÙØ¯Ø©.
+  /// التصنيف الحقيقي من نص بطاقة النتيجة (سطر بعد الاسم).
+  String _categoryFromCard(String card, String name) {
+    final lines = card.split('\n');
+    for (final raw in lines) {
+      final s = raw.trim();
+      if (s.isEmpty || s == name) continue;
+      if (s.startsWith('(') || s.startsWith('+')) continue;
+      final first = s[0];
+      if (first.compareTo('0') >= 0 && first.compareTo('9') <= 0) continue;
+      if (s.contains('Open') || s.contains('Closes') || s.contains('⋅')) continue;
+      if (s.length < 3 || s.length > 40) continue;
+      return s;
+    }
+    return '';
+  }
+
+  /// فلترة الأسماء الوهمية: الرموز العشوائية والقيم المنطقية والنصوص المولدة.
   bool _isRealName(String s) {
     if (s.length < 3 || s.length > 90) return false;
     if (s.contains('http') || s.contains('@') || s.contains('ChIJ')) {
@@ -283,6 +302,7 @@ class MapsClient {
     }
     if (s.contains('window.') || s.contains('null')) return false;
     if (_looksLikeCssClass(s)) return false;
+    if (s.contains('fontBody') || s.contains('BodyMedium')) return false;
     final lower = s.toLowerCase();
     const junk = ['true', 'false', 'undefined', 'not available'];
     for (final j in junk) {

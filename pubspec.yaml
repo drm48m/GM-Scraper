@@ -1,7 +1,7 @@
 name: maps_lead_kit
 description: Google Maps lead scraper - business leads with emails, phones, socials to CSV. Runs on your phone, no API key.
 publish_to: 'none'
-version: 1.0.2+3 # GM Scraper
+version: 1.0.3+4 # GM Scraper
 
 environment:
   sdk: '>=3.0.0 <4.0.0'

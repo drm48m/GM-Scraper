@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 
@@ -16,10 +17,64 @@ class RenderedPage {
 class WebViewMapsScanner {
 
   static const String _linksJs =
-      "(function(){var out=[];for(var i=0;i<document.links.length;i++){var a=document.links[i];var h=a.href||'';if(h.indexOf('/maps/place/')>=0){out.push({href:h,aria:a.getAttribute('aria-label')||''});}if(out.length>=200){break;}}return JSON.stringify(out);})()";
+      "(function(){var out=[];for(var i=0;i<document.links.length;i++){var a=document.links[i];var h=a.href||'';if(h.indexOf('/maps/place/')>=0){var c=a.parentElement?a.parentElement.parentElement:null;out.push({href:h,aria:a.getAttribute('aria-label')||'',card:c?c.innerText.slice(0,220):''});}if(out.length>=200){break;}}return JSON.stringify(out);})()";
   static const String _userAgent =
       'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
       '(KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36';
+
+  static const String _detailJs =
+      '(function(){var o={web:"",phone:"",addr:""};'
+      'var w=document.querySelector("a[data-item-id=authority]");if(w){o.web=w.href||"";}'
+      'var p=document.querySelector("button[data-item-id^=phone]");if(p){o.phone=p.getAttribute("aria-label")||"";}'
+      'var a=document.querySelector("button[data-item-id=address]");if(a){o.addr=a.getAttribute("aria-label")||"";}'
+      'return JSON.stringify(o);})()';
+
+  /// زيارة صفحة تفاصيل المكان واستخراج الهاتف/الموقع/العنوان.
+  Future<Map<String, String>> fetchPlaceDetails(
+    String url, {
+    Duration timeout = const Duration(seconds: 25),
+  }) async {
+    final completer = Completer<Map<String, String>>();
+    final headless = HeadlessInAppWebView(
+      initialUrlRequest: URLRequest(url: WebUri(url)),
+      initialSettings: InAppWebViewSettings(
+        javaScriptEnabled: true,
+        userAgent: _userAgent,
+        useShouldOverrideUrlLoading: false,
+        transparentBackground: true,
+      ),
+      onLoadStop: (controller, url) async {
+        await Future.delayed(const Duration(milliseconds: 1800));
+        try {
+          final res = await controller.evaluateJavascript(source: _detailJs);
+          final map = <String, String>{};
+          if (res != null) {
+            final decoded = jsonDecode(res.toString()) as Map<String, dynamic>;
+            decoded.forEach((k, v) {
+              map[k] = v.toString();
+            });
+          }
+          if (!completer.isCompleted) completer.complete(map);
+        } catch (_) {
+          if (!completer.isCompleted) completer.complete(<String, String>{});
+        }
+      },
+      onReceivedError: (controller, request, error) {
+        if (!completer.isCompleted) completer.complete(<String, String>{});
+      },
+    );
+    try {
+      await headless.run();
+      return await completer.future
+          .timeout(timeout, onTimeout: () => <String, String>{});
+    } catch (_) {
+      return <String, String>{};
+    } finally {
+      try {
+        await headless.dispose();
+      } catch (_) {}
+    }
+  }
 
   Future<RenderedPage?> fetchRenderedPage(
     String url, {

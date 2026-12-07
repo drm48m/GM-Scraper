@@ -14,6 +14,7 @@ class ScrapeSettings {
   int maxSites = 200;
   bool useWebViewFallback = true;
   bool debugMode = true;
+  bool enrichDetails = true;
 }
 
 /// حالة التطبيق: يشغّل المهمة ويحدّث التقدم والنتائج.
@@ -145,6 +146,38 @@ class ScraperState extends ChangeNotifier {
       notifyListeners();
     }
 
+    // مرحلة إثراء التفاصيل: الهاتف + الموقع + العنوان
+    if (settings.enrichDetails && !cancelled && leads.isNotEmpty) {
+      final wv = WebViewMapsScanner();
+      final limit =
+          leads.length < settings.maxSites ? leads.length : settings.maxSites;
+      for (var i = 0; i < limit; i++) {
+        if (cancelled) break;
+        final l = leads[i];
+        if (!l.placeId.startsWith('http')) continue;
+        status = 'جمع تفاصيل الشركة (' +
+            (i + 1).toString() +
+            ' من ' +
+            limit.toString() +
+            ')...';
+        notifyListeners();
+        final details = await wv.fetchPlaceDetails(l.placeId);
+        if (details.isNotEmpty) {
+          if (l.phone.isEmpty && (details['phone'] ?? '').isNotEmpty) {
+            l.phone = _cleanPhone(details['phone']!);
+          }
+          if (l.website.isEmpty && (details['web'] ?? '').isNotEmpty) {
+            l.website = _cleanWeb(details['web']!);
+          }
+          if (l.address.isEmpty && (details['addr'] ?? '').isNotEmpty) {
+            l.address = _cleanAddr(details['addr']!);
+          }
+        }
+        progress = 0.45 + 0.25 * (i + 1) / limit;
+        notifyListeners();
+      }
+    }
+
     if (settings.scanSites && !cancelled && leads.isNotEmpty) {
       for (var i = 0; i < leads.length; i++) {
         if (cancelled) break;
@@ -159,7 +192,7 @@ class ScraperState extends ChangeNotifier {
           withSocials: settings.withSocials,
           withTech: settings.withTech,
         );
-        progress = 0.5 + 0.5 * (i + 1) / leads.length;
+        progress = 0.7 + 0.3 * (i + 1) / leads.length;
         notifyListeners();
       }
     }
@@ -180,6 +213,25 @@ class ScraperState extends ChangeNotifier {
     progress = 1;
     running = false;
     notifyListeners();
+  }
+
+  String _cleanPhone(String s) {
+    var v = s.trim();
+    if (v.startsWith('Phone:')) v = v.substring(6).trim();
+    return v;
+  }
+
+  String _cleanWeb(String s) {
+    var v = s.trim();
+    if (v.startsWith('https://')) v = v.substring(8);
+    if (v.startsWith('http://')) v = v.substring(7);
+    return v.split('/').first;
+  }
+
+  String _cleanAddr(String s) {
+    var v = s.trim();
+    if (v.startsWith('Address:')) v = v.substring(8).trim();
+    return v;
   }
 
   void cancel() {
