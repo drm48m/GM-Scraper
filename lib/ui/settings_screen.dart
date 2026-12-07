@@ -3,6 +3,7 @@ import 'package:provider/provider.dart';
 
 import '../state/scraper_state.dart';
 
+// GM Scraper — settings
 class SettingsScreen extends StatelessWidget {
   const SettingsScreen({super.key});
 
@@ -58,6 +59,25 @@ class SettingsScreen extends StatelessWidget {
             value: s.withTech,
             onChanged: (v) {
               s.withTech = v;
+              state.refresh();
+            },
+          ),
+          SwitchListTile(
+            title: const Text('المحرك الاحتياطي WebView'),
+            subtitle: const Text(
+                'إذا فشل الاستخراج السريع يعيد البحث بمتصفح مخفي (أبطأ لكنه أدق)'),
+            value: s.useWebViewFallback,
+            onChanged: (v) {
+              s.useWebViewFallback = v;
+              state.refresh();
+            },
+          ),
+          SwitchListTile(
+            title: const Text('الوضع التجريبي (Debug)'),
+            subtitle: const Text('يسجّل تقرير تشخيص للمشاركة عند وجود مشكلة'),
+            value: s.debugMode,
+            onChanged: (v) {
+              s.debugMode = v;
               state.refresh();
             },
           ),
