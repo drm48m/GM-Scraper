@@ -38,6 +38,13 @@ jobs:
       - name: Install dependencies
         run: flutter pub get
 
+      - name: Patch plugin ProGuard file (Gradle 9 compatibility)
+        run: |
+          for f in $(find /home/runner/.pub-cache/hosted/pub.dev -path "*flutter_inappwebview_android*/android/build.gradle" 2>/dev/null); do
+            sed -i "s/proguard-android.txt/proguard-android-optimize.txt/g" "$f"
+            echo "patched: $f"
+          done
+
       - name: Build APK (with retry)
         run: |
           for i in 1 2 3 4 5; do
