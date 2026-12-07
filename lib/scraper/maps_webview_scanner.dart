@@ -2,20 +2,32 @@ import 'dart:async';
 
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 
-/// المحرك الاحتياطي: يفتح صفحة البحث في متصفح حقيقي مخفي،
-/// ينتظر اكتمال التحميل، ثم يعيد HTML المحمّل لاستخراج النتائج منه.
+/// صفحة محمّلة: HTML + روابط الأماكن مع أسمائها (aria-label).
+class RenderedPage {
+  final String html;
+  final String linksJson;
+
+  const RenderedPage(this.html, this.linksJson);
+}
+
+/// المحرك الأساسي: يفتح صفحة البحث في متصفح حقيقي مخفي،
+/// ينتظر اكتمال التحميل وينزّل كل النتائج بالتمرير،
+/// ثم يعيد HTML المحمّل + روابط الأماكن بأسمائها الحقيقية.
 class WebViewMapsScanner {
+
+  static const String _linksJs =
+      "(function(){var out=[];for(var i=0;i<document.links.length;i++){var a=document.links[i];var h=a.href||'';if(h.indexOf('/maps/place/')>=0){out.push({href:h,aria:a.getAttribute('aria-label')||''});}if(out.length>=200){break;}}return JSON.stringify(out);})()";
   static const String _userAgent =
       'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
       '(KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36';
 
-  Future<String?> fetchRenderedHtml(
+  Future<RenderedPage?> fetchRenderedPage(
     String url, {
     Duration timeout = const Duration(seconds: 60),
     Duration settle = const Duration(seconds: 3),
     int scrollRounds = 8,
   }) async {
-    final completer = Completer<String?>();
+    final completer = Completer<RenderedPage?>();
     late final HeadlessInAppWebView headless;
 
     headless = HeadlessInAppWebView(
@@ -44,8 +56,12 @@ class WebViewMapsScanner {
         try {
           final html = await controller.evaluateJavascript(
               source: 'document.documentElement.outerHTML');
+          final links = await controller.evaluateJavascript(source: _linksJs);
           if (!completer.isCompleted) {
-            completer.complete(html == null ? null : html.toString());
+            completer.complete(RenderedPage(
+              html == null ? '' : html.toString(),
+              links == null ? '[]' : links.toString(),
+            ));
           }
         } catch (_) {
           if (!completer.isCompleted) completer.complete(null);

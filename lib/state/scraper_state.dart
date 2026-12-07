@@ -94,14 +94,19 @@ class ScraperState extends ChangeNotifier {
           notifyListeners();
           final url =
               MapsClient.buildSearchUrl(query.trim(), lat: lat, lng: lng);
-          final html = await WebViewMapsScanner().fetchRenderedHtml(url);
-          if (html != null && html.isNotEmpty) {
-            final webLeads = maps.parseHtml(html);
+          final page = await WebViewMapsScanner().fetchRenderedPage(url);
+          if (page != null && page.html.isNotEmpty) {
+            var webLeads = maps.parseLinks(page.linksJson, page.html);
+            if (webLeads.isEmpty) {
+              webLeads = maps.parseHtml(page.html);
+            }
             outcome = ScrapeOutcome(
               leads: webLeads,
               pageType: webLeads.isEmpty ? 'no-data (WebView)' : 'ok (WebView)',
               debugSummary: 'WebView: length=' +
-                  html.length.toString() +
+                  page.html.length.toString() +
+                  ' | links=' +
+                  page.linksJson.length.toString() +
                   ' | leads=' +
                   webLeads.length.toString(),
             );

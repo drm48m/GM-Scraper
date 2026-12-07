@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:math';
 
 import 'package:dio/dio.dart';
@@ -206,6 +207,69 @@ class MapsClient {
     return out.values.where((l) => l.title.isNotEmpty).toList();
   }
 
+  /// المصدر الموثوق الوحيد للأسماء: روابط الأماكن + aria-label من الصفحة المحمّلة.
+  List<Lead> parseLinks(String linksJson, String html) {
+    List<dynamic> list;
+    try {
+      list = jsonDecode(linksJson) as List<dynamic>;
+    } catch (_) {
+      return const [];
+    }
+    final text = _normalizeEscapes(html);
+    final out = <String, Lead>{};
+
+    for (final item in list) {
+      final map = item is Map ? item : const {};
+      final href = map['href'].toString();
+      var name = map['aria'].toString().trim();
+      double? lat;
+      double? lng;
+      final m = RegExp(r'/maps/place/([^/?]+)/@(-?\d+\.\d+),(-?\d+\.\d+)')
+          .firstMatch(href);
+      if (m != null) {
+        lat = double.tryParse(m.group(2)!);
+        lng = double.tryParse(m.group(3)!);
+        if (name.isEmpty) {
+          name = m.group(1)!.replaceAll('+', ' ');
+          try {
+            name = Uri.decodeComponent(name);
+          } catch (_) {}
+          name = name.trim().replaceAll(RegExp(r'\s+'), ' ');
+        }
+      }
+      if (!_isRealName(name)) continue;
+      final key = name.toLowerCase() +
+          '|' +
+          (lat == null ? href : lat.toString() + ',' + lng.toString());
+      if (out.containsKey(key)) continue;
+
+      // إثراء الحقول من محيط الاسم في الصفحة
+      var lead = const Lead();
+      final idx = text.indexOf(name);
+      if (idx >= 0) {
+        final start = max(0, idx - 2500);
+        final end = min(text.length, idx + 2500);
+        lead = _fromWindow(text.substring(start, end)) ?? const Lead();
+      }
+      lead.title = name;
+      lead.placeId = key;
+      out[key] = lead;
+    }
+    return out.values.toList();
+  }
+
+  /// كشف أسماء كلاسات CSS مثل VfPpkd-Djsh7e / MFHMle.
+  bool _looksLikeCssClass(String s) {
+    if (s.contains(' ')) return false;
+    if (s.contains('-') && RegExp(r'\d').hasMatch(s)) return true;
+    var upper = 0;
+    for (var i = 0; i < s.length; i++) {
+      final ch = s[i];
+      if (ch.toUpperCase() == ch && ch.toLowerCase() != ch) upper++;
+    }
+    return upper >= 3;
+  }
+
   /// فلترة الأسماء الوهمية: الرموز العشوائية والقيم المنطقية والنصوص المولدة.
   bool _isRealName(String s) {
     if (s.length < 3 || s.length > 90) return false;
@@ -218,6 +282,7 @@ class MapsClient {
       return false;
     }
     if (s.contains('window.') || s.contains('null')) return false;
+    if (_looksLikeCssClass(s)) return false;
     final lower = s.toLowerCase();
     const junk = ['true', 'false', 'undefined', 'not available'];
     for (final j in junk) {
