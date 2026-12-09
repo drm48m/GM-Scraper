@@ -108,6 +108,8 @@ class ScraperState extends ChangeNotifier {
                   page.html.length.toString() +
                   ' | links=' +
                   page.linksJson.length.toString() +
+                  ' ' +
+                  (page.linksJson.length < 300 ? page.linksJson : '') +
                   ' | leads=' +
                   webLeads.length.toString(),
             );

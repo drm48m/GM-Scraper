@@ -17,7 +17,7 @@ class RenderedPage {
 class WebViewMapsScanner {
 
   static const String _linksJs =
-      "(function(){var out=[];for(var i=0;i<document.links.length;i++){var a=document.links[i];var h=a.href||'';if(h.indexOf('/maps/place/')>=0){var c=a.parentElement?a.parentElement.parentElement:null;out.push({href:h,aria:a.getAttribute('aria-label')||'',card:c?c.innerText.slice(0,220):''});}if(out.length>=200){break;}}return JSON.stringify(out);})()";
+      "(function(){try{var out=[];for(var i=0;i<document.links.length;i++){var a=document.links[i];var h=a.href||'';if(h.indexOf('/maps/place/')>=0){var p=a.parentElement;var t='';try{t=p&&p.innerText?p.innerText.slice(0,150):'';}catch(e){}out.push({href:h,aria:a.getAttribute('aria-label')||'',card:t});}if(out.length>=120){break;}}return JSON.stringify(out);}catch(e){return 'ERR:'+(e&&e.message?e.message:'unknown');}})()";
   static const String _userAgent =
       'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
       '(KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36';

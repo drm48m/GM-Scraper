@@ -190,6 +190,26 @@ class MapsClient {
     }
 
     if (out.isEmpty) {
+      // خطة بديلة: روابط الأماكن في HTML الخام (تعمل حتى لو فشل جافاسكربت)
+      final rawRe = RegExp(r'href="([^"]*/maps/place/[^"]+)"');
+      final slugRe = RegExp(r'/maps/place/([^/?"]+)');
+      for (final m in rawRe.allMatches(text)) {
+        final href = m.group(1)!;
+        final sm = slugRe.firstMatch(href);
+        if (sm == null) continue;
+        var name = sm.group(1)!.replaceAll('+', ' ');
+        try {
+          name = Uri.decodeComponent(name);
+        } catch (_) {}
+        name = name.trim().replaceAll(RegExp(r'\s+'), ' ');
+        if (!_isRealName(name)) continue;
+        final key = name.toLowerCase() + '|' + href;
+        if (out.containsKey(key)) continue;
+        out[key] = Lead(title: name, placeId: href);
+      }
+    }
+
+    if (out.isEmpty) {
       final idRe = RegExp(r'ChIJ[\w\-]{8,}');
       for (final m in idRe.allMatches(text)) {
         final id = m.group(0)!;
