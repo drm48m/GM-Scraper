@@ -35,19 +35,30 @@ class ScraperState extends ChangeNotifier {
   String? lastError;
   String debugReport = '';
   String lastPageType = '';
+  String jobQuery = '';
+  String jobCity = '';
+  int jobGrid = 1;
+  String jobPhase = 'done';
+  int jobIndex = 0;
 
   void refresh() { // v1.0.1
     notifyListeners();
   }
 
-  Future<void> run(String query, String city, {int grid = 1}) async {
+  Future<void> run(String query, String city,
+      {int grid = 1, String startPhase = 'search', int startIndex = 0}) async {
     if (running || query.trim().isEmpty) return;
     running = true;
     cancelled = false;
     lastError = null;
-    debugReport = '';
-    lastPageType = '';
-    leads.clear();
+    jobQuery = query.trim();
+    jobCity = city.trim();
+    jobGrid = grid;
+    if (startPhase == 'search' && startIndex == 0) {
+      debugReport = '';
+      lastPageType = '';
+      leads.clear();
+    }
     progress = 0.02;
     status = 'تحديد موقع المدينة...';
     notifyListeners();
@@ -94,90 +105,101 @@ class ScraperState extends ChangeNotifier {
         : query.trim() + ' in ' + city.trim();
 
     final seen = <String>{};
-    for (var p = 0; p < points.length; p++) {
-      if (cancelled) break;
-      status = 'البحث في خرائط جوجل (نقطة ' +
-          (p + 1).toString() +
-          ' من ' +
-          points.length.toString() +
-          ')...';
-      notifyListeners();
-      try {
-        final lat = points[p][0] == 0 ? null : points[p][0];
-        final lng = points[p][1] == 0 ? null : points[p][1];
-        // WebView هو المحرك الأساسي (جوجل تتطلب JavaScript)
-        ScrapeOutcome outcome;
-        if (settings.useWebViewFallback && !cancelled) {
-          status = 'البحث عبر المتصفح المخفي WebView (نقطة ' +
-              (p + 1).toString() +
-              ')...';
-          notifyListeners();
-          final url =
-              MapsClient.buildSearchUrl(searchQuery, lat: lat, lng: lng);
-          final page = await WebViewMapsScanner().fetchRenderedPage(url);
-          if (page != null && page.html.isNotEmpty) {
-            var webLeads = maps.parseLinks(page.linksJson, page.html);
-            if (webLeads.isEmpty) {
-              webLeads = maps.parseHtml(page.html);
-            }
-            outcome = ScrapeOutcome(
-              leads: webLeads,
-              pageType: webLeads.isEmpty ? 'no-data (WebView)' : 'ok (WebView)',
-              debugSummary: 'WebView: length=' +
-                  page.html.length.toString() +
-                  ' | links=' +
-                  page.linksJson.length.toString() +
-                  ' ' +
-                  (page.linksJson.length < 300 ? page.linksJson : '') +
-                  ' | leads=' +
-                  webLeads.length.toString(),
-            );
-          } else {
-            if (settings.debugMode) {
-              debugReport = debugReport + 'WebView: فشل تحميل الصفحة\n';
-            }
-            outcome = await maps.search(searchQuery, lat: lat, lng: lng);
-          }
-        } else {
-          outcome = await maps.search(searchQuery, lat: lat, lng: lng);
-        }
-        lastPageType = outcome.pageType;
-        if (settings.debugMode) {
-          debugReport = debugReport +
-              '--- نقطة ' +
-              (p + 1).toString() +
-              ' ---\n' +
-              outcome.debugSummary +
-              '\n';
-        }
-
-        for (final l in outcome.leads) {
-          final key =
-              l.placeId.isNotEmpty ? l.placeId : (l.title + '|' + l.phone);
-          if (seen.add(key)) leads.add(l);
-        }
-      } on RateLimitedException catch (e) {
-        lastError = e.message;
-        status = 'توقف مؤقت: جوجل طلبت تهدئة، أعد المحاولة لاحقاً';
-        break;
-      } catch (e) {
-        lastError = e.toString();
-      }
-      progress = 0.05 + 0.45 * (p + 1) / points.length;
-      notifyListeners();
+    for (final l in leads) {
+      seen.add(l.placeId.isNotEmpty ? l.placeId : (l.title + '|' + l.phone));
     }
 
-    // مرحلة إثراء التفاصيل: الهاتف + الموقع + العنوان
-    await _saveLeads();
+    final startOrder = startPhase == 'search'
+        ? 0
+        : (startPhase == 'enrich' ? 1 : 2);
 
-    if (settings.enrichDetails && !cancelled && leads.isNotEmpty) {
+    if (startOrder == 0) {
+      for (var p = 0; p < points.length; p++) {
+        if (cancelled) break;
+        if (startPhase == 'search' && p < startIndex) continue;
+        status = 'البحث في خرائط جوجل (نقطة ' +
+            (p + 1).toString() +
+            ' من ' +
+            points.length.toString() +
+            ')...';
+        notifyListeners();
+        try {
+          final lat = points[p][0] == 0 ? null : points[p][0];
+          final lng = points[p][1] == 0 ? null : points[p][1];
+          ScrapeOutcome outcome;
+          if (settings.useWebViewFallback && !cancelled) {
+            final url =
+                MapsClient.buildSearchUrl(searchQuery, lat: lat, lng: lng);
+            final page = await WebViewMapsScanner().fetchRenderedPage(url);
+            if (page != null && page.html.isNotEmpty) {
+              var webLeads = maps.parseLinks(page.linksJson, page.html);
+              if (webLeads.isEmpty) {
+                webLeads = maps.parseHtml(page.html);
+              }
+              outcome = ScrapeOutcome(
+                leads: webLeads,
+                pageType:
+                    webLeads.isEmpty ? 'no-data (WebView)' : 'ok (WebView)',
+                debugSummary: 'WebView: length=' +
+                    page.html.length.toString() +
+                    ' | links=' +
+                    page.linksJson.length.toString() +
+                    ' ' +
+                    (page.linksJson.length < 300 ? page.linksJson : '') +
+                    ' | leads=' +
+                    webLeads.length.toString(),
+              );
+            } else {
+              if (settings.debugMode) {
+                debugReport = debugReport + 'WebView: فشل تحميل الصفحة\n';
+              }
+              outcome = await maps.search(searchQuery, lat: lat, lng: lng);
+            }
+          } else {
+            outcome = await maps.search(searchQuery, lat: lat, lng: lng);
+          }
+          lastPageType = outcome.pageType;
+          if (settings.debugMode) {
+            debugReport = debugReport +
+                '--- نقطة ' +
+                (p + 1).toString() +
+                ' ---\n' +
+                outcome.debugSummary +
+                '\n';
+          }
+          for (final l in outcome.leads) {
+            final key =
+                l.placeId.isNotEmpty ? l.placeId : (l.title + '|' + l.phone);
+            if (seen.add(key)) leads.add(l);
+          }
+        } on RateLimitedException catch (e) {
+          lastError = e.message;
+          status = 'توقف مؤقت: جوجل طلبت تهدئة، أعد المحاولة لاحقاً';
+          break;
+        } catch (e) {
+          lastError = e.toString();
+        }
+        progress = 0.05 + 0.35 * (p + 1) / points.length;
+        await _saveJob('search', p + 1);
+        notifyListeners();
+      }
+    }
+
+    await _saveJob('enrich', 0);
+
+    if (startOrder <= 1 &&
+        settings.enrichDetails &&
+        !cancelled &&
+        leads.isNotEmpty) {
       final wv = WebViewMapsScanner();
       final limit =
           leads.length < settings.maxSites ? leads.length : settings.maxSites;
       for (var i = 0; i < limit; i++) {
         if (cancelled) break;
+        if (startPhase == 'enrich' && i < startIndex) continue;
         final l = leads[i];
         if (!l.placeId.startsWith('http')) continue;
+        if (l.phone.isNotEmpty && l.website.isNotEmpty) continue;
         status = 'جمع تفاصيل الشركة (' +
             (i + 1).toString() +
             ' من ' +
@@ -197,14 +219,17 @@ class ScraperState extends ChangeNotifier {
           }
         }
         progress = 0.45 + 0.25 * (i + 1) / limit;
+        await _saveJob('enrich', i + 1);
         notifyListeners();
       }
     }
 
-    if (settings.scanSites && !cancelled && leads.isNotEmpty) {
+    if (startOrder <= 2 && settings.scanSites && !cancelled && leads.isNotEmpty) {
       for (var i = 0; i < leads.length; i++) {
         if (cancelled) break;
         if (i >= settings.maxSites) break;
+        if (startPhase == 'scan' && i < startIndex) continue;
+        if (leads[i].fetchStatus.isNotEmpty) continue;
         status = 'فحص مواقع الشركات (' +
             (i + 1).toString() +
             ' من ' +
@@ -216,6 +241,7 @@ class ScraperState extends ChangeNotifier {
           withTech: settings.withTech,
         );
         progress = 0.7 + 0.3 * (i + 1) / leads.length;
+        await _saveJob('scan', i + 1);
         notifyListeners();
       }
     }
@@ -225,15 +251,17 @@ class ScraperState extends ChangeNotifier {
     }
 
     if (cancelled) {
-      status = 'أُلغيت المهمة';
+      status = 'أُلغيت المهمة — يمكن استئنافها لاحقاً';
+      await _saveJob(jobPhase, jobIndex);
     } else if (leads.isEmpty) {
       status = 'صفر نتائج — نوع الصفحة: ' +
           lastPageType +
           ' — شارك تقرير التشخيص';
+      await _saveJob('done', 0);
     } else {
       status = 'تم بنجاح ✅ — ' + leads.length.toString() + ' نتيجة';
+      await _saveJob('done', 0);
     }
-    await _saveLeads();
     try {
       await FlutterForegroundTask.stopService();
     } catch (_) {}
@@ -243,6 +271,59 @@ class ScraperState extends ChangeNotifier {
     progress = 1;
     running = false;
     notifyListeners();
+  }
+
+  bool get canResume => jobPhase != 'done' && jobQuery.isNotEmpty && !running;
+
+  Future<void> resumeJob() async {
+    if (running) return;
+    await run(jobQuery, jobCity,
+        grid: jobGrid, startPhase: jobPhase, startIndex: jobIndex);
+  }
+
+  Future<void> _saveJob(String phase, int index) async {
+    try {
+      jobPhase = phase;
+      jobIndex = index;
+      final dir = await getApplicationDocumentsDirectory();
+      final file = File(dir.path + '/job_state.json');
+      final data = {
+        'query': jobQuery,
+        'city': jobCity,
+        'grid': jobGrid,
+        'phase': phase,
+        'index': index,
+        'leads': leads.map((l) => l.toJson()).toList(),
+      };
+      await file.writeAsString(jsonEncode(data));
+    } catch (_) {}
+  }
+
+  Future<void> loadJob() async {
+    try {
+      final dir = await getApplicationDocumentsDirectory();
+      final file = File(dir.path + '/job_state.json');
+      if (await file.exists()) {
+        final data =
+            jsonDecode(await file.readAsString()) as Map<String, dynamic>;
+        jobQuery = (data['query'] ?? '').toString();
+        jobCity = (data['city'] ?? '').toString();
+        jobGrid = (data['grid'] is int) ? data['grid'] as int : 1;
+        jobPhase = (data['phase'] ?? 'done').toString();
+        jobIndex = (data['index'] is int) ? data['index'] as int : 0;
+        leads.clear();
+        final list = (data['leads'] ?? []) as List<dynamic>;
+        for (final item in list) {
+          leads.add(Lead.fromJson(item as Map<String, dynamic>));
+        }
+        status = canResume
+            ? 'مهمة غير مكتملة (' +
+                leads.length.toString() +
+                ' نتيجة) — اضغط استئناف'
+            : 'تم استرجاع ' + leads.length.toString() + ' نتيجة محفوظة';
+        notifyListeners();
+      }
+    } catch (_) {}
   }
 
   String _cleanPhone(String s) {

@@ -25,7 +25,7 @@ class _HomeScreenState extends State<HomeScreen> {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      context.read<ScraperState>().loadSavedLeads();
+      context.read<ScraperState>().loadJob();
     });
   }
 
@@ -157,6 +157,16 @@ class _HomeScreenState extends State<HomeScreen> {
             ),
           ),
           const SizedBox(height: 12),
+          if (state.canResume && !state.running) ...[
+            const SizedBox(height: 8),
+            FilledButton.icon(
+              style: FilledButton.styleFrom(backgroundColor: Colors.indigo),
+              onPressed: state.resumeJob,
+              icon: const Icon(Icons.play_arrow),
+              label: const Text('استئناف المهمة غير المكتملة'),
+            ),
+          ],
+          const SizedBox(height: 8),
           if (state.debugReport.isNotEmpty)
             OutlinedButton.icon(
               onPressed: () => _shareDebug(state.debugReport),
