@@ -22,6 +22,14 @@ class _HomeScreenState extends State<HomeScreen> {
   int _grid = 2;
 
   @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      context.read<ScraperState>().loadSavedLeads();
+    });
+  }
+
+  @override
   void dispose() {
     _queryCtrl.dispose();
     _cityCtrl.dispose();

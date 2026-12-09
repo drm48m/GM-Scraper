@@ -127,9 +127,21 @@ class _LeadTile extends StatelessWidget {
               ],
             ),
             const SizedBox(height: 6),
-            if (lead.phone.isNotEmpty) Text('📞 ' + lead.phone),
-            if (lead.emails.isNotEmpty) Text('✉️ ' + lead.emails),
-            if (lead.website.isNotEmpty) Text('🌐 ' + lead.website),
+            if (lead.phone.isNotEmpty)
+              Directionality(
+                textDirection: TextDirection.ltr,
+                child: Text('📞 ' + lead.phone),
+              ),
+            if (lead.emails.isNotEmpty)
+              Directionality(
+                textDirection: TextDirection.ltr,
+                child: Text('✉️ ' + lead.emails),
+              ),
+            if (lead.website.isNotEmpty)
+              Directionality(
+                textDirection: TextDirection.ltr,
+                child: Text('🌐 ' + lead.website),
+              ),
             if (lead.category.isNotEmpty) Text('🏷️ ' + lead.category),
             if (lead.address.isNotEmpty) Text('📍 ' + lead.address),
             if (lead.rating.isNotEmpty) Text('⭐ ' + lead.rating),

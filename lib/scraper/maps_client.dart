@@ -82,16 +82,16 @@ class MapsClient {
 
   static String buildSearchUrl(String query, {double? lat, double? lng}) {
     final q = Uri.encodeComponent(query);
-    var url = 'https://www.google.com/maps/search/' + q + '?hl=en&gl=us';
+    var url = 'https://www.google.com/maps/search/' + q;
     if (lat != null && lng != null) {
       url = url +
-          '&center=' +
+          '/@' +
           lat.toString() +
-          '%2C' +
+          ',' +
           lng.toString() +
-          '&z=13';
+          ',13z';
     }
-    return url;
+    return url + '?hl=en&gl=us';
   }
 
   /// صفحة نتائج بحث واحدة -> نتائج + تشخيص.

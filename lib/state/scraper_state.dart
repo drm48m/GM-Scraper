@@ -1,4 +1,10 @@
+import 'dart:convert';
+import 'dart:io';
+
 import 'package:flutter/foundation.dart';
+import 'package:flutter_foreground_task/flutter_foreground_task.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:wakelock_plus/wakelock_plus.dart';
 
 import '../models/lead.dart';
 import '../scraper/maps_client.dart';
@@ -45,6 +51,15 @@ class ScraperState extends ChangeNotifier {
     progress = 0.02;
     status = 'تحديد موقع المدينة...';
     notifyListeners();
+    try {
+      await FlutterForegroundTask.startService(
+        notificationTitle: 'GM Scraper',
+        notificationText: 'جاري جمع البيانات...',
+      );
+    } catch (_) {}
+    try {
+      await WakelockPlus.enable();
+    } catch (_) {}
 
     final maps = MapsClient(delay: Duration(milliseconds: settings.delayMs));
     final scanner = SiteScanner();
@@ -74,6 +89,10 @@ class ScraperState extends ChangeNotifier {
       }
     }
 
+    final searchQuery = city.trim().isEmpty
+        ? query.trim()
+        : query.trim() + ' in ' + city.trim();
+
     final seen = <String>{};
     for (var p = 0; p < points.length; p++) {
       if (cancelled) break;
@@ -94,7 +113,7 @@ class ScraperState extends ChangeNotifier {
               ')...';
           notifyListeners();
           final url =
-              MapsClient.buildSearchUrl(query.trim(), lat: lat, lng: lng);
+              MapsClient.buildSearchUrl(searchQuery, lat: lat, lng: lng);
           final page = await WebViewMapsScanner().fetchRenderedPage(url);
           if (page != null && page.html.isNotEmpty) {
             var webLeads = maps.parseLinks(page.linksJson, page.html);
@@ -117,10 +136,10 @@ class ScraperState extends ChangeNotifier {
             if (settings.debugMode) {
               debugReport = debugReport + 'WebView: فشل تحميل الصفحة\n';
             }
-            outcome = await maps.search(query.trim(), lat: lat, lng: lng);
+            outcome = await maps.search(searchQuery, lat: lat, lng: lng);
           }
         } else {
-          outcome = await maps.search(query.trim(), lat: lat, lng: lng);
+          outcome = await maps.search(searchQuery, lat: lat, lng: lng);
         }
         lastPageType = outcome.pageType;
         if (settings.debugMode) {
@@ -149,6 +168,8 @@ class ScraperState extends ChangeNotifier {
     }
 
     // مرحلة إثراء التفاصيل: الهاتف + الموقع + العنوان
+    await _saveLeads();
+
     if (settings.enrichDetails && !cancelled && leads.isNotEmpty) {
       final wv = WebViewMapsScanner();
       final limit =
@@ -212,6 +233,13 @@ class ScraperState extends ChangeNotifier {
     } else {
       status = 'تم بنجاح ✅ — ' + leads.length.toString() + ' نتيجة';
     }
+    await _saveLeads();
+    try {
+      await FlutterForegroundTask.stopService();
+    } catch (_) {}
+    try {
+      await WakelockPlus.disable();
+    } catch (_) {}
     progress = 1;
     running = false;
     notifyListeners();
@@ -234,6 +262,31 @@ class ScraperState extends ChangeNotifier {
     var v = s.trim();
     if (v.startsWith('Address:')) v = v.substring(8).trim();
     return v;
+  }
+
+  Future<void> _saveLeads() async {
+    try {
+      final dir = await getApplicationDocumentsDirectory();
+      final file = File(dir.path + '/last_results.json');
+      final data = leads.map((l) => l.toJson()).toList();
+      await file.writeAsString(jsonEncode(data));
+    } catch (_) {}
+  }
+
+  Future<void> loadSavedLeads() async {
+    try {
+      final dir = await getApplicationDocumentsDirectory();
+      final file = File(dir.path + '/last_results.json');
+      if (await file.exists()) {
+        final data = jsonDecode(await file.readAsString()) as List<dynamic>;
+        leads.clear();
+        for (final item in data) {
+          leads.add(Lead.fromJson(item as Map<String, dynamic>));
+        }
+        status = 'تم استرجاع ' + leads.length.toString() + ' نتيجة محفوظة';
+        notifyListeners();
+      }
+    } catch (_) {}
   }
 
   void cancel() {

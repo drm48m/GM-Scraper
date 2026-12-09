@@ -1,10 +1,28 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_foreground_task/flutter_foreground_task.dart';
 import 'package:provider/provider.dart';
 
 import 'state/scraper_state.dart';
 import 'ui/home_screen.dart';
 
-void main() { // v1.0.1
+void main() {
+  WidgetsFlutterBinding.ensureInitialized();
+  FlutterForegroundTask.init(
+    androidNotificationOptions: AndroidNotificationOptions(
+      channelId: 'gm_scraper_task',
+      channelName: 'GM Scraper Service',
+      channelDescription: 'إبقاء التطبيق يعمل أثناء جمع البيانات',
+      channelImportance: NotificationChannelImportance.LOW,
+      priority: NotificationPriority.LOW,
+    ),
+    iosNotificationOptions: const IOSNotificationOptions(),
+    foregroundTaskOptions: ForegroundTaskOptions(
+      eventAction: ForegroundTaskEventAction.nothing(),
+      autoRunOnBoot: false,
+      allowWakeLock: true,
+      allowWifiLock: true,
+    ),
+  );
   runApp(const MapsLeadKitApp());
 }
 

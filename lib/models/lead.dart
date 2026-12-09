@@ -47,6 +47,60 @@ class Lead {
     this.intentScore = 0,
   });
 
+  Map<String, dynamic> toJson() {
+    return {
+      'title': title,
+      'phone': phone,
+      'emails': emails,
+      'website': website,
+      'category': category,
+      'address': address,
+      'rating': rating,
+      'reviewCount': reviewCount,
+      'instagram': instagram,
+      'facebook': facebook,
+      'linkedin': linkedin,
+      'tiktok': tiktok,
+      'youtube': youtube,
+      'x': x,
+      'fbPixel': fbPixel,
+      'googleAdsTag': googleAdsTag,
+      'analytics': analytics,
+      'cms': cms,
+      'mobileFriendly': mobileFriendly,
+      'fetchStatus': fetchStatus,
+      'placeId': placeId,
+      'intentScore': intentScore,
+    };
+  }
+
+  factory Lead.fromJson(Map<String, dynamic> j) {
+    return Lead(
+      title: (j['title'] ?? '').toString(),
+      phone: (j['phone'] ?? '').toString(),
+      emails: (j['emails'] ?? '').toString(),
+      website: (j['website'] ?? '').toString(),
+      category: (j['category'] ?? '').toString(),
+      address: (j['address'] ?? '').toString(),
+      rating: (j['rating'] ?? '').toString(),
+      reviewCount: (j['reviewCount'] ?? '').toString(),
+      instagram: (j['instagram'] ?? '').toString(),
+      facebook: (j['facebook'] ?? '').toString(),
+      linkedin: (j['linkedin'] ?? '').toString(),
+      tiktok: (j['tiktok'] ?? '').toString(),
+      youtube: (j['youtube'] ?? '').toString(),
+      x: (j['x'] ?? '').toString(),
+      fbPixel: (j['fbPixel'] ?? '').toString(),
+      googleAdsTag: (j['googleAdsTag'] ?? '').toString(),
+      analytics: (j['analytics'] ?? '').toString(),
+      cms: (j['cms'] ?? '').toString(),
+      mobileFriendly: (j['mobileFriendly'] ?? '').toString(),
+      fetchStatus: (j['fetchStatus'] ?? '').toString(),
+      placeId: (j['placeId'] ?? '').toString(),
+      intentScore: (j['intentScore'] is int) ? j['intentScore'] as int : 0,
+    );
+  }
+
   static const List<String> csvHeaders = [
     'title',
     'phone',

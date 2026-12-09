@@ -1,7 +1,7 @@
 name: maps_lead_kit
 description: Google Maps lead scraper - business leads with emails, phones, socials to CSV. Runs on your phone, no API key.
 publish_to: 'none'
-version: 1.0.3+4 # GM Scraper
+version: 1.0.4+5 # GM Scraper
 
 environment:
   sdk: '>=3.0.0 <4.0.0'
@@ -15,6 +15,8 @@ dependencies:
   share_plus: ^9.0.0
   path_provider: ^2.1.2
   permission_handler: ^11.0.0
+  flutter_foreground_task: ^8.1.0
+  wakelock_plus: ">=1.2.0 <3.0.0"
   cupertino_icons: ^1.0.6
 
 dev_dependencies:
