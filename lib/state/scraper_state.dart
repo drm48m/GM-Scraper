@@ -11,7 +11,7 @@ import '../scraper/maps_client.dart';
 import '../scraper/maps_webview_scanner.dart';
 import '../scraper/site_scanner.dart';
 
-/// إعدادات المهمة القابلة للتعديل من شاشة الإعدادات.
+/// %9/'/'* 'DEGE) 'DB'(D) DD*9/JD EF 4'4) 'D%9/'/'*.
 class ScrapeSettings {
   int delayMs = 900;
   bool scanSites = true;
@@ -23,14 +23,14 @@ class ScrapeSettings {
   bool enrichDetails = true;
 }
 
-/// حالة التطبيق: يشغّل المهمة ويحدّث التقدم والنتائج.
+/// -'D) 'D*7(JB: J4:QD 'DEGE) HJ-/Q+ 'D*B/E H'DF*'&,.
 class ScraperState extends ChangeNotifier {
   final ScrapeSettings settings = ScrapeSettings();
 
   final List<Lead> leads = [];
   bool running = false;
   bool cancelled = false;
-  String status = 'جاهز للبدء';
+  String status = ','G2 DD(/!';
   double progress = 0;
   String? lastError;
   String debugReport = '';
@@ -60,12 +60,12 @@ class ScraperState extends ChangeNotifier {
       leads.clear();
     }
     progress = 0.02;
-    status = 'تحديد موقع المدينة...';
+    status = '*-/J/ EHB9 'DE/JF)...';
     notifyListeners();
     try {
       await FlutterForegroundTask.startService(
         notificationTitle: 'GM Scraper',
-        notificationText: 'جاري جمع البيانات...',
+        notificationText: ','1J ,E9 'D(J'F'*...',
       );
     } catch (_) {}
     try {
@@ -117,9 +117,9 @@ class ScraperState extends ChangeNotifier {
       for (var p = 0; p < points.length; p++) {
         if (cancelled) break;
         if (startPhase == 'search' && p < startIndex) continue;
-        status = 'البحث في خرائط جوجل (نقطة ' +
+        status = ''D(-+ AJ .1'&7 ,H,D (FB7) ' +
             (p + 1).toString() +
-            ' من ' +
+            ' EF ' +
             points.length.toString() +
             ')...';
         notifyListeners();
@@ -151,7 +151,7 @@ class ScraperState extends ChangeNotifier {
               );
             } else {
               if (settings.debugMode) {
-                debugReport = debugReport + 'WebView: فشل تحميل الصفحة\n';
+                debugReport = debugReport + 'WebView: A4D *-EJD 'D5A-)\n';
               }
               outcome = await maps.search(searchQuery, lat: lat, lng: lng);
             }
@@ -161,7 +161,7 @@ class ScraperState extends ChangeNotifier {
           lastPageType = outcome.pageType;
           if (settings.debugMode) {
             debugReport = debugReport +
-                '--- نقطة ' +
+                '--- FB7) ' +
                 (p + 1).toString() +
                 ' ---\n' +
                 outcome.debugSummary +
@@ -174,7 +174,7 @@ class ScraperState extends ChangeNotifier {
           }
         } on RateLimitedException catch (e) {
           lastError = e.message;
-          status = 'توقف مؤقت: جوجل طلبت تهدئة، أعد المحاولة لاحقاً';
+          status = '*HBA E$B*: ,H,D 7D(* *G/&) #9/ 'DE-'HD) D'-B'K';
           break;
         } catch (e) {
           lastError = e.toString();
@@ -200,9 +200,9 @@ class ScraperState extends ChangeNotifier {
         final l = leads[i];
         if (!l.placeId.startsWith('http')) continue;
         if (l.phone.isNotEmpty && l.website.isNotEmpty) continue;
-        status = 'جمع تفاصيل الشركة (' +
+        status = ',E9 *A'5JD 'D41C) (' +
             (i + 1).toString() +
-            ' من ' +
+            ' EF ' +
             limit.toString() +
             ')...';
         notifyListeners();
@@ -230,9 +230,9 @@ class ScraperState extends ChangeNotifier {
         if (i >= settings.maxSites) break;
         if (startPhase == 'scan' && i < startIndex) continue;
         if (leads[i].fetchStatus.isNotEmpty) continue;
-        status = 'فحص مواقع الشركات (' +
+        status = 'A-5 EH'B9 'D41C'* (' +
             (i + 1).toString() +
-            ' من ' +
+            ' EF ' +
             leads.length.toString() +
             ')...';
         await scanner.scan(
@@ -240,6 +240,22 @@ class ScraperState extends ChangeNotifier {
           withSocials: settings.withSocials,
           withTech: settings.withTech,
         );
+        if (leads[i].emails.isEmpty &&
+            leads[i].website.isNotEmpty &&
+            settings.useWebViewFallback &&
+            !cancelled) {
+          try {
+            var site = leads[i].website.trim();
+            if (!site.startsWith('http')) site = 'https://' + site;
+            final page =
+                await WebViewMapsScanner().fetchRenderedPage(site, scrollRounds: 2);
+            if (page != null && page.html.isNotEmpty) {
+              scanner.collectFromHtml(page.html, leads[i],
+                  withSocials: settings.withSocials,
+                  withTech: settings.withTech);
+            }
+          } catch (_) {}
+        }
         progress = 0.7 + 0.3 * (i + 1) / leads.length;
         await _saveJob('scan', i + 1);
         notifyListeners();
@@ -251,15 +267,15 @@ class ScraperState extends ChangeNotifier {
     }
 
     if (cancelled) {
-      status = 'أُلغيت المهمة — يمكن استئنافها لاحقاً';
+      status = '#OD:J* 'DEGE)  JECF '3*&F'AG' D'-B'K';
       await _saveJob(jobPhase, jobIndex);
     } else if (leads.isEmpty) {
-      status = 'صفر نتائج — نوع الصفحة: ' +
+      status = '5A1 F*'&,  FH9 'D5A-): ' +
           lastPageType +
-          ' — شارك تقرير التشخيص';
+          '  4'1C *B1J1 'D*4.J5';
       await _saveJob('done', 0);
     } else {
-      status = 'تم بنجاح ✅ — ' + leads.length.toString() + ' نتيجة';
+      status = '*E (F,'-   ' + leads.length.toString() + ' F*J,)';
       await _saveJob('done', 0);
     }
     try {
@@ -279,6 +295,32 @@ class ScraperState extends ChangeNotifier {
     if (running) return;
     await run(jobQuery, jobCity,
         grid: jobGrid, startPhase: jobPhase, startIndex: jobIndex);
+  }
+
+  String get jobDetails {
+    final phaseName = jobPhase == 'search'
+        ? 'البحث في الخرائط'
+        : (jobPhase == 'enrich'
+            ? 'جمع تفاصيل الشركات'
+            : (jobPhase == 'scan' ? 'فحص مواقع الشركات' : 'منتهية'));
+    return 'المهمة: ' +
+        jobQuery +
+        (jobCity.isEmpty ? '' : ' — ' + jobCity) +
+        '\nالمرحلة: ' +
+        phaseName +
+        ' (' +
+        jobIndex.toString() +
+        ' خطوة منجزة)' +
+        '\nالنتائج المحفوظة: ' +
+        leads.length.toString();
+  }
+
+  Future<void> cancelJob() async {
+    jobPhase = 'done';
+    jobIndex = 0;
+    await _saveJob('done', 0);
+    status = 'تم إلغاء المهمة غير المكتملة';
+    notifyListeners();
   }
 
   Future<void> _saveJob(String phase, int index) async {
@@ -317,10 +359,10 @@ class ScraperState extends ChangeNotifier {
           leads.add(Lead.fromJson(item as Map<String, dynamic>));
         }
         status = canResume
-            ? 'مهمة غير مكتملة (' +
+            ? 'EGE) :J1 EC*ED) (' +
                 leads.length.toString() +
-                ' نتيجة) — اضغط استئناف'
-            : 'تم استرجاع ' + leads.length.toString() + ' نتيجة محفوظة';
+                ' F*J,))  '6:7 '3*&F'A'
+            : '*E '3*1,'9 ' + leads.length.toString() + ' F*J,) E-AH8)';
         notifyListeners();
       }
     } catch (_) {}
@@ -364,7 +406,7 @@ class ScraperState extends ChangeNotifier {
         for (final item in data) {
           leads.add(Lead.fromJson(item as Map<String, dynamic>));
         }
-        status = 'تم استرجاع ' + leads.length.toString() + ' نتيجة محفوظة';
+        status = '*E '3*1,'9 ' + leads.length.toString() + ' F*J,) E-AH8)';
         notifyListeners();
       }
     } catch (_) {}
@@ -372,7 +414,7 @@ class ScraperState extends ChangeNotifier {
 
   void cancel() {
     cancelled = true;
-    status = 'جاري الإلغاء...';
+    status = ','1J 'D%D:'!...';
     notifyListeners();
   }
 

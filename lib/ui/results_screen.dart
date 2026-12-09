@@ -121,7 +121,7 @@ class _LeadTile extends StatelessWidget {
                 ),
                 if (lead.intentScore > 0)
                   Chip(
-                    label: Text('Score ' + lead.intentScore.toString()),
+                    label: Text('🔥 سكور: ' + lead.intentScore.toString() + '/100'),
                     backgroundColor: Colors.teal.shade50,
                   ),
               ],

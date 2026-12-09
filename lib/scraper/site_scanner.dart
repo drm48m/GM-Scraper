@@ -2,8 +2,8 @@ import 'package:dio/dio.dart';
 
 import '../models/lead.dart';
 
-/// يزور موقع الشركة ويستخرج الإيميلات وروابط السوشال
-/// ومؤشرات إعلانات Meta/Google (مثل خيار --tech بالنسخة الأصلية).
+/// يزور مواقع الشركات ويستخرج الإيميلات وروابط السوشال
+/// ومؤشرات إعلانات Meta/Google — فحص عميق بصفحات متعددة.
 class SiteScanner {
   static const String _userAgent =
       'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
@@ -47,64 +47,111 @@ class SiteScanner {
           ),
         );
 
-  /// فحص موقع شركة واحدة وملء حقول الـ Lead.
+  /// فحص عميق: الصفحة الرئيسية + صفحات الاتصال و"عن الشركة".
   Future<void> scan(Lead lead,
       {bool withSocials = true, bool withTech = true}) async {
     if (lead.website.trim().isEmpty) {
       lead.fetchStatus = 'no_website';
       return;
     }
-    var url = lead.website.trim();
-    if (!url.startsWith('http')) {
-      url = 'https://' + url;
+    var base = lead.website.trim();
+    if (!base.startsWith('http')) base = 'https://' + base;
+    while (base.endsWith('/')) {
+      base = base.substring(0, base.length - 1);
     }
 
-    try {
-      final resp = await _dio.get(url);
-      final html = resp.data.toString();
-      if (html.length < 300) {
-        lead.fetchStatus = 'empty';
-        return;
-      }
-      lead.fetchStatus = 'http';
-
-      final emails = <String>{};
-      for (final m in _emailRe.allMatches(html)) {
-        final e = m.group(0)!.toLowerCase();
-        if (_isOkEmail(e)) emails.add(e);
-      }
+    final emails = <String>{};
+    var anyPage = false;
+    const paths = ['', '/contact', '/contact-us', '/about', '/about-us'];
+    for (final p in paths) {
+      try {
+        final resp = await _dio.get(base + p);
+        final html = resp.data.toString();
+        if (html.length < 300) continue;
+        anyPage = true;
+        lead.fetchStatus = 'http';
+        _collect(html, lead, emails,
+            withSocials: withSocials, withTech: withTech);
+        if (emails.length >= 2) break;
+        await Future.delayed(const Duration(milliseconds: 400));
+      } catch (_) {}
+    }
+    if (!anyPage) lead.fetchStatus = 'error';
+    if (emails.isNotEmpty) {
       lead.emails = emails.take(3).join('; ');
+    }
+    if (withTech) _score(lead);
+  }
 
-      if (withSocials) {
+  /// استخراج من HTML جاهز (يُستخدم مع محرك WebView أيضاً).
+  void collectFromHtml(String html, Lead lead,
+      {bool withSocials = true, bool withTech = true}) {
+    final emails = <String>{};
+    if (lead.emails.isNotEmpty) {
+      for (final e in lead.emails.split(';')) {
+        final v = e.trim();
+        if (v.isNotEmpty) emails.add(v);
+      }
+    }
+    _collect(html, lead, emails,
+        withSocials: withSocials, withTech: withTech);
+    lead.emails = emails.take(3).join('; ');
+    if (withTech) _score(lead);
+  }
+
+  void _collect(String html, Lead lead, Set<String> emails,
+      {bool withSocials = true, bool withTech = true}) {
+    for (final m in _emailRe.allMatches(html)) {
+      final e = m.group(0)!.toLowerCase();
+      if (_isOkEmail(e)) emails.add(e);
+    }
+    if (withSocials) {
+      if (lead.instagram.isEmpty) {
         lead.instagram = _first(html, r'instagram\.com/[\w.\-]+');
+      }
+      if (lead.facebook.isEmpty) {
         lead.facebook = _first(html, r'facebook\.com/[\w.\-]+');
+      }
+      if (lead.linkedin.isEmpty) {
         lead.linkedin =
             _first(html, r'linkedin\.com/(?:company|in)/[\w.\-]+');
+      }
+      if (lead.tiktok.isEmpty) {
         lead.tiktok = _first(html, r'tiktok\.com/@[\w.\-]+');
+      }
+      if (lead.youtube.isEmpty) {
         lead.youtube =
             _first(html, r'youtube\.com/(?:@|c/|channel/)[\w.\-]+');
+      }
+      if (lead.x.isEmpty) {
         lead.x = _first(html, r'(?:twitter|x)\.com/[\w.\-]+');
       }
-
-      if (withTech) {
+    }
+    if (withTech) {
+      if (lead.fbPixel.isEmpty || lead.fbPixel == 'no') {
         lead.fbPixel =
             _yes(html.contains('fbq(') || html.contains('facebook.com/tr'));
+      }
+      if (lead.googleAdsTag.isEmpty || lead.googleAdsTag == 'no') {
         lead.googleAdsTag = _yes(html.contains('googletagmanager.com') ||
             html.contains('gtag(') ||
             html.contains('google_ads'));
+      }
+      if (lead.analytics.isEmpty || lead.analytics == 'no') {
         lead.analytics = _yes(html.contains('google-analytics.com') ||
             html.contains('analytics.js') ||
             html.contains('gtag('));
+      }
+      if (lead.cms.isEmpty || lead.cms == 'other') {
         lead.cms = html.contains('wp-content')
             ? 'WordPress'
             : (html.contains('cdn.shopify.com')
                 ? 'Shopify'
                 : (html.contains('wix.com') ? 'Wix' : 'other'));
-        lead.mobileFriendly = _yes(html.contains('name="viewport"'));
-        _score(lead);
       }
-    } catch (_) {
-      lead.fetchStatus = 'error';
+      if (lead.mobileFriendly.isEmpty || lead.mobileFriendly == 'no') {
+        lead.mobileFriendly = _yes(html.contains('name="viewport"'));
+      }
     }
   }
 

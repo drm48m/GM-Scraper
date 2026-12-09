@@ -64,15 +64,15 @@ jobs:
 
       - name: Name the APK
         run: |
-          cp build/app/outputs/flutter-apk/app-release.apk "GM-Scraper-v1.0.4-build$GITHUB_RUN_NUMBER.apk"
+          cp build/app/outputs/flutter-apk/app-release.apk "GM-Scraper-v1.0.5-build$GITHUB_RUN_NUMBER.apk"
           ls -la *.apk
 
       - name: Create Release and upload APK
         uses: ncipollo/release-action@v1
         with:
-          tag: v1.0.4-build${{ github.run_number }}
-          name: GM Scraper v1.0.4 (build ${{ github.run_number }})
-          artifacts: "GM-Scraper-v1.0.4-build*.apk"
+          tag: v1.0.5-build${{ github.run_number }}
+          name: GM Scraper v1.0.5 (build ${{ github.run_number }})
+          artifacts: "GM-Scraper-v1.0.5-build*.apk"
           allowUpdates: false
           generateReleaseNotes: true
-          body: "GM Scraper v1.0.4 - WebView engine with real place names, auto-scroll for full results, GM Scraper branding, versioned APK naming."
+          body: "GM Scraper v1.0.5 - WebView engine with real place names, auto-scroll for full results, GM Scraper branding, versioned APK naming."
