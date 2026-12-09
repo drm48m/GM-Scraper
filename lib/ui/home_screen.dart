@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:path_provider/path_provider.dart';
+import 'package:flutter_foreground_task/flutter_foreground_task.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:provider/provider.dart';
 import 'package:share_plus/share_plus.dart';
@@ -41,6 +42,12 @@ class _HomeScreenState extends State<HomeScreen> {
     } catch (_) {}
     try {
       await Permission.manageExternalStorage.request();
+    } catch (_) {}
+    try {
+      await FlutterForegroundTask.requestNotificationPermission();
+    } catch (_) {}
+    try {
+      await FlutterForegroundTask.requestIgnoreBatteryOptimization();
     } catch (_) {}
   }
 

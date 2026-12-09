@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_foreground_task/flutter_foreground_task.dart';
+import '../core/task_handler.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 
@@ -42,7 +43,14 @@ class ScraperState extends ChangeNotifier {
   int jobIndex = 0;
 
   void refresh() { // v1.0.1
+    _notify();
+  }
+
+  void _notify() {
     notifyListeners();
+    try {
+      FlutterForegroundTask.updateService(notificationText: status);
+    } catch (_) {}
   }
 
   Future<void> run(String query, String city,
@@ -61,13 +69,16 @@ class ScraperState extends ChangeNotifier {
     }
     progress = 0.02;
     status = 'تحديد موقع المدينة...';
-    notifyListeners();
+    _notify();
     try {
       await FlutterForegroundTask.startService(
         notificationTitle: 'GM Scraper',
+        callback: startCallback,
         notificationText: 'جاري جمع البيانات...',
       );
-    } catch (_) {}
+    } catch (_) {
+      lastError = 'تعذر تشغيل الخدمة الأمامية — قد تتوقف المهمة عند إغلاق التطبيق';
+    }
     try {
       await WakelockPlus.enable();
     } catch (_) {}
@@ -122,7 +133,7 @@ class ScraperState extends ChangeNotifier {
             ' من ' +
             points.length.toString() +
             ')...';
-        notifyListeners();
+        _notify();
         try {
           final lat = points[p][0] == 0 ? null : points[p][0];
           final lng = points[p][1] == 0 ? null : points[p][1];
@@ -181,7 +192,7 @@ class ScraperState extends ChangeNotifier {
         }
         progress = 0.05 + 0.35 * (p + 1) / points.length;
         await _saveJob('search', p + 1);
-        notifyListeners();
+        _notify();
       }
     }
 
@@ -205,7 +216,7 @@ class ScraperState extends ChangeNotifier {
             ' من ' +
             limit.toString() +
             ')...';
-        notifyListeners();
+        _notify();
         final details = await wv.fetchPlaceDetails(l.placeId);
         if (details.isNotEmpty) {
           if (l.phone.isEmpty && (details['phone'] ?? '').isNotEmpty) {
@@ -220,7 +231,7 @@ class ScraperState extends ChangeNotifier {
         }
         progress = 0.45 + 0.25 * (i + 1) / limit;
         await _saveJob('enrich', i + 1);
-        notifyListeners();
+        _notify();
       }
     }
 
@@ -258,7 +269,7 @@ class ScraperState extends ChangeNotifier {
         }
         progress = 0.7 + 0.3 * (i + 1) / leads.length;
         await _saveJob('scan', i + 1);
-        notifyListeners();
+        _notify();
       }
     }
 
@@ -286,7 +297,7 @@ class ScraperState extends ChangeNotifier {
     } catch (_) {}
     progress = 1;
     running = false;
-    notifyListeners();
+    _notify();
   }
 
   bool get canResume => jobPhase != 'done' && jobQuery.isNotEmpty && !running;
@@ -320,7 +331,7 @@ class ScraperState extends ChangeNotifier {
     jobIndex = 0;
     await _saveJob('done', 0);
     status = 'تم إلغاء المهمة غير المكتملة';
-    notifyListeners();
+    _notify();
   }
 
   Future<void> _saveJob(String phase, int index) async {
@@ -363,7 +374,7 @@ class ScraperState extends ChangeNotifier {
                 leads.length.toString() +
                 ' نتيجة) — اضغط استئناف'
             : 'تم استرجاع ' + leads.length.toString() + ' نتيجة محفوظة';
-        notifyListeners();
+        _notify();
       }
     } catch (_) {}
   }
@@ -407,7 +418,7 @@ class ScraperState extends ChangeNotifier {
           leads.add(Lead.fromJson(item as Map<String, dynamic>));
         }
         status = 'تم استرجاع ' + leads.length.toString() + ' نتيجة محفوظة';
-        notifyListeners();
+        _notify();
       }
     } catch (_) {}
   }
@@ -415,7 +426,7 @@ class ScraperState extends ChangeNotifier {
   void cancel() {
     cancelled = true;
     status = 'جاري الإلغاء...';
-    notifyListeners();
+    _notify();
   }
 
   List<Lead> filter(String q) {
