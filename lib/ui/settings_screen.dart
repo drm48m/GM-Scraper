@@ -1,9 +1,13 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
+import 'package:share_plus/share_plus.dart';
 
 import '../state/scraper_state.dart';
+import 'onboarding_screen.dart';
 
-// GM Scraper - settings v1.0.1
 class SettingsScreen extends StatelessWidget {
   const SettingsScreen({super.key});
 
@@ -12,110 +16,276 @@ class SettingsScreen extends StatelessWidget {
     final state = context.watch<ScraperState>();
     final s = state.settings;
 
+    void changed() => state.refresh();
+    void persist() => state.saveSettings();
+
     return Scaffold(
       appBar: AppBar(title: const Text('الإعدادات')),
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
-          Text('السرعة والحماية', style: Theme.of(context).textTheme.titleLarge),
-          const SizedBox(height: 8),
-          Text('التأخير بين الطلبات: ' + s.delayMs.toString() + ' مللي ثانية'),
-          Slider(
-            value: s.delayMs.toDouble(),
-            min: 300,
-            max: 3000,
-            divisions: 27,
-            label: s.delayMs.toString(),
-            onChanged: (v) {
-              s.delayMs = v.round();
-              state.refresh();
-            },
-          ),
-          const Text(
-            'كلما زاد التأخير قلّ خطر الحظر من جوجل، وبطء المهمة.',
-            style: TextStyle(color: Colors.grey),
-          ),
-          const Divider(height: 32),
+          const _Header('الأساسي'),
           SwitchListTile(
             title: const Text('فحص مواقع الشركات'),
-            subtitle: const Text('استخراج الإيميلات وروابط السوشال من موقع كل شركة'),
+            subtitle: const Text('يدخل موقع كل شركة ويدوّر على الإيميل'),
             value: s.scanSites,
             onChanged: (v) {
               s.scanSites = v;
-              state.refresh();
+              changed();
+              persist();
             },
           ),
           SwitchListTile(
-            title: const Text('أعمدة السوشال ميديا'),
+            title: const Text('روابط السوشال'),
+            subtitle: const Text('إنستغرام، فيسبوك، لينكدإن، تيك توك، يوتيوب، X'),
             value: s.withSocials,
             onChanged: (v) {
               s.withSocials = v;
-              state.refresh();
+              changed();
+              persist();
             },
           ),
-          SwitchListTile(
-            title: const Text('كشف إعلانات Meta و Google'),
-            subtitle: const Text('يضيف درجة السخونة ويرتّب الأفضل للبيع أولاً'),
-            value: s.withTech,
-            onChanged: (v) {
-              s.withTech = v;
-              state.refresh();
-            },
-          ),
-          SwitchListTile(
-            title: const Text('محرك المتصفح المخفي (WebView)'),
-            subtitle: const Text(
-                'الأساسي للنتائج — جوجل تتطلب JavaScript، بدونه لا توجد نتائج'),
-            value: s.useWebViewFallback,
-            onChanged: (v) {
-              s.useWebViewFallback = v;
-              state.refresh();
-            },
-          ),
-          SwitchListTile(
-            title: const Text('إثراء التفاصيل (هاتف + موقع)'),
-            subtitle: const Text(
-                'يزور صفحة كل شركة لجمع الهاتف والموقع والعنوان — أبطأ لكنه بيانات كاملة'),
-            value: s.enrichDetails,
-            onChanged: (v) {
-              s.enrichDetails = v;
-              state.refresh();
-            },
-          ),
-          SwitchListTile(
-            title: const Text('الوضع التجريبي (Debug)'),
-            subtitle: const Text('يسجّل تقرير تشخيص للمشاركة عند وجود مشكلة'),
-            value: s.debugMode,
-            onChanged: (v) {
-              s.debugMode = v;
-              state.refresh();
-            },
-          ),
-          const Divider(height: 32),
-          Text('حد المواقع المفحوصة: ' + s.maxSites.toString()),
-          Slider(
-            value: s.maxSites.toDouble(),
-            min: 20,
-            max: 500,
-            divisions: 24,
-            onChanged: (v) {
-              s.maxSites = v.round();
-              state.refresh();
-            },
-          ),
-          const Divider(height: 32),
-          const Card(
-            child: Padding(
-              padding: EdgeInsets.all(12),
-              child: Text(
-                '⚖️ استخدام مسؤول: تأكد أن استخدامك للبيانات يتوافق مع قوانين '
-                'الحماية من الرسائل غير المرغوبة في بلدك (مثل GDPR و CAN-SPAM)، '
-                'ولا ترسل رسائل مزعجة.',
-              ),
+          ListTile(
+            title: Text('أقصى عدد شركات للتفاصيل والفحص: ${s.maxSites}'),
+            subtitle: Slider(
+              value: s.maxSites.clamp(20, 500).toDouble(),
+              min: 20,
+              max: 500,
+              divisions: 24,
+              label: '${s.maxSites}',
+              onChanged: (v) {
+                s.maxSites = v.round();
+                changed();
+              },
+              onChangeEnd: (_) => persist(),
             ),
+          ),
+          const Divider(),
+          const _Header('الحماية من الحظر'),
+          const Padding(
+            padding: EdgeInsets.only(bottom: 8),
+            child: Text(
+              'كل ما كانت الأرقام أبطأ وأهدى، قلّ خطر إنه جوجل تحظرك. الأرقام الافتراضية متوازنة.',
+              style: TextStyle(color: Colors.black54),
+            ),
+          ),
+          ListTile(
+            title: Text(
+                'التأخير العشوائي بين الصفحات: ${(s.delayMinMs / 1000).round()} إلى ${(s.delayMaxMs / 1000).round()} ثانية'),
+            subtitle: RangeSlider(
+              values: RangeValues(
+                (s.delayMinMs / 1000).clamp(1, 15).toDouble(),
+                (s.delayMaxMs / 1000).clamp(1, 15).toDouble(),
+              ),
+              min: 1,
+              max: 15,
+              divisions: 14,
+              labels: RangeLabels(
+                '${(s.delayMinMs / 1000).round()}',
+                '${(s.delayMaxMs / 1000).round()}',
+              ),
+              onChanged: (v) {
+                s.delayMinMs = (v.start * 1000).round();
+                s.delayMaxMs = (v.end * 1000).round();
+                changed();
+              },
+              onChangeEnd: (_) => persist(),
+            ),
+          ),
+          ListTile(
+            title: Text('استراحة (دقيقة إلى 3 دقايق) كل ${s.breakEvery} صفحة'),
+            subtitle: Slider(
+              value: s.breakEvery.clamp(5, 50).toDouble(),
+              min: 5,
+              max: 50,
+              divisions: 9,
+              label: '${s.breakEvery}',
+              onChanged: (v) {
+                s.breakEvery = v.round();
+                changed();
+              },
+              onChangeEnd: (_) => persist(),
+            ),
+          ),
+          ListTile(
+            title: Text('أقصى صفحات تفاصيل بالساعة: ${s.hourlyDetailLimit}'),
+            subtitle: Slider(
+              value: s.hourlyDetailLimit.clamp(10, 200).toDouble(),
+              min: 10,
+              max: 200,
+              divisions: 19,
+              label: '${s.hourlyDetailLimit}',
+              onChanged: (v) {
+                s.hourlyDetailLimit = v.round();
+                changed();
+              },
+              onChangeEnd: (_) => persist(),
+            ),
+          ),
+          const Text(
+            'لما توصل الحد، المهمة بتتوقف وبتنحفظ، وإنت بتضغط "استئناف" بعد شوي.',
+            style: TextStyle(color: Colors.black54),
+          ),
+          const Divider(),
+          ExpansionTile(
+            title: const Text('متقدم'),
+            children: [
+              SwitchListTile(
+                title: const Text('فحص عميق للمواقع'),
+                subtitle: const Text(
+                    'للمواقع اللي ما لقينا فيها إيميل: يفتحها بمتصفح مخفي (أبطأ)'),
+                value: s.deepScan,
+                onChanged: (v) {
+                  s.deepScan = v;
+                  changed();
+                  persist();
+                },
+              ),
+              SwitchListTile(
+                title: const Text('تحويل تلقائي لوضع سطح المكتب'),
+                subtitle: const Text(
+                    'إذا ما ظهرت قائمة النتائج بالوضع الجوال، يجرّب وضع سطح المكتب مرة واحدة لحاله'),
+                value: s.autoFallback,
+                onChanged: (v) {
+                  s.autoFallback = v;
+                  changed();
+                  persist();
+                },
+              ),
+              SwitchListTile(
+                title: const Text('وضع سطح المكتب (دائم)'),
+                subtitle: const Text(
+                    'الافتراضي: متصفح بشكل جوال — هاد أأمن ضد الحظر لأنه بصمة الجهاز متطابقة. '
+                    'فعّله فقط لو التحويل التلقائي فشل'),
+                value: s.desktopBrowser,
+                onChanged: (v) {
+                  s.desktopBrowser = v;
+                  changed();
+                  persist();
+                },
+              ),
+              ListTile(
+                title: const Text('لغة جوجل'),
+                subtitle: Text(s.language.isEmpty
+                    ? 'تلقائي (حسب الجهاز والشبكة) — الأفضل'
+                    : (s.language == 'ar' ? 'عربي' : 'إنجليزي')),
+                trailing: DropdownButton<String>(
+                  value: s.language,
+                  items: const [
+                    DropdownMenuItem(value: '', child: Text('تلقائي')),
+                    DropdownMenuItem(value: 'ar', child: Text('عربي')),
+                    DropdownMenuItem(value: 'en', child: Text('إنجليزي')),
+                  ],
+                  onChanged: (v) {
+                    s.language = v ?? '';
+                    changed();
+                    persist();
+                  },
+                ),
+              ),
+              SwitchListTile(
+                title: const Text('وضع التشخيص'),
+                subtitle: const Text('يسجّل تفاصيل كل بحث عشان تشاركها لو في مشكلة'),
+                value: s.debugMode,
+                onChanged: (v) {
+                  s.debugMode = v;
+                  changed();
+                  persist();
+                },
+              ),
+              ListTile(
+                title: Text('الكاش: ${state.cacheSize} مكان محفوظ'),
+                subtitle: const Text(
+                    'الأماكن اللي انجمعت قبل ما بتنفتح على جوجل مرة ثانية'),
+                trailing: TextButton(
+                  onPressed: state.running
+                      ? null
+                      : () async {
+                          await state.clearCache();
+                          if (!context.mounted) return;
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(content: Text('تم مسح الكاش')),
+                          );
+                        },
+                  child: const Text('مسح'),
+                ),
+              ),
+              ListTile(
+                leading: const Icon(Icons.security),
+                title: const Text('إعادة عرض شاشة الصلاحيات'),
+                onTap: () => Navigator.of(context).push(
+                  MaterialPageRoute(builder: (_) => const OnboardingScreen()),
+                ),
+              ),
+              ListTile(
+                leading: const Icon(Icons.bug_report),
+                title: const Text('تقرير التشخيص'),
+                subtitle: const Text('نسخ أو مشاركة التقرير'),
+                onTap: () => _showReport(context, state),
+              ),
+              ListTile(
+                leading: const Icon(Icons.delete_outline, color: Colors.red),
+                title: const Text('مسح النتائج المحفوظة'),
+                onTap: state.running
+                    ? null
+                    : () async {
+                        await state.clearResults();
+                        if (!context.mounted) return;
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(content: Text('تم مسح النتائج')),
+                        );
+                      },
+              ),
+            ],
           ),
         ],
       ),
     );
   }
+
+  void _showReport(BuildContext context, ScraperState state) {
+    final report = '${state.debugReport}\n'
+        'آخر نوع صفحة: ${state.lastPageType}\n'
+        'آخر خطأ: ${state.lastError ?? '-'}\n'
+        'الحالة: ${state.status}\n'
+        'النتائج: ${state.leads.length}\n'
+        'النظام: ${Platform.operatingSystemVersion}';
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('تقرير التشخيص'),
+        content: SingleChildScrollView(child: SelectableText(report)),
+        actions: [
+          TextButton(
+            onPressed: () {
+              Clipboard.setData(ClipboardData(text: report));
+              Navigator.of(ctx).pop();
+            },
+            child: const Text('نسخ'),
+          ),
+          TextButton(
+            onPressed: () => Share.share(report),
+            child: const Text('مشاركة'),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _Header extends StatelessWidget {
+  final String text;
+  const _Header(this.text);
+
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.only(top: 4, bottom: 6),
+        child: Text(
+          text,
+          style: Theme.of(context)
+              .textTheme
+              .titleMedium
+              ?.copyWith(fontWeight: FontWeight.bold),
+        ),
+      );
 }

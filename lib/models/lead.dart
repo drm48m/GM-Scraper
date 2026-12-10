@@ -13,14 +13,19 @@ class Lead {
   String tiktok;
   String youtube;
   String x;
-  String fbPixel;
-  String googleAdsTag;
-  String analytics;
-  String cms;
-  String mobileFriendly;
   String fetchStatus;
+
+  /// Stable key used for de-duplication and the place cache.
   String placeId;
-  int intentScore;
+
+  /// Full Google Maps URL of the place (used to open its details page).
+  String mapsUrl;
+
+  /// True once the place details page was read successfully.
+  bool detailsDone;
+
+  /// Data completeness score (0-100).
+  int score;
 
   Lead({
     this.title = '',
@@ -37,68 +42,55 @@ class Lead {
     this.tiktok = '',
     this.youtube = '',
     this.x = '',
-    this.fbPixel = '',
-    this.googleAdsTag = '',
-    this.analytics = '',
-    this.cms = '',
-    this.mobileFriendly = '',
     this.fetchStatus = '',
     this.placeId = '',
-    this.intentScore = 0,
+    this.mapsUrl = '',
+    this.detailsDone = false,
+    this.score = 0,
   });
 
-  Map<String, dynamic> toJson() {
-    return {
-      'title': title,
-      'phone': phone,
-      'emails': emails,
-      'website': website,
-      'category': category,
-      'address': address,
-      'rating': rating,
-      'reviewCount': reviewCount,
-      'instagram': instagram,
-      'facebook': facebook,
-      'linkedin': linkedin,
-      'tiktok': tiktok,
-      'youtube': youtube,
-      'x': x,
-      'fbPixel': fbPixel,
-      'googleAdsTag': googleAdsTag,
-      'analytics': analytics,
-      'cms': cms,
-      'mobileFriendly': mobileFriendly,
-      'fetchStatus': fetchStatus,
-      'placeId': placeId,
-      'intentScore': intentScore,
-    };
+  bool get hasSocial =>
+      instagram.isNotEmpty ||
+      facebook.isNotEmpty ||
+      linkedin.isNotEmpty ||
+      tiktok.isNotEmpty ||
+      youtube.isNotEmpty ||
+      x.isNotEmpty;
+
+  /// Score = how complete the contact data is.
+  /// email 40, phone 25, website 15, social 10, rating 10.
+  int updateScore() {
+    var s = 0;
+    if (emails.isNotEmpty) s += 40;
+    if (phone.isNotEmpty) s += 25;
+    if (website.isNotEmpty) s += 15;
+    if (hasSocial) s += 10;
+    if (rating.isNotEmpty) s += 10;
+    score = s;
+    return s;
   }
 
-  factory Lead.fromJson(Map<String, dynamic> j) {
-    return Lead(
-      title: (j['title'] ?? '').toString(),
-      phone: (j['phone'] ?? '').toString(),
-      emails: (j['emails'] ?? '').toString(),
-      website: (j['website'] ?? '').toString(),
-      category: (j['category'] ?? '').toString(),
-      address: (j['address'] ?? '').toString(),
-      rating: (j['rating'] ?? '').toString(),
-      reviewCount: (j['reviewCount'] ?? '').toString(),
-      instagram: (j['instagram'] ?? '').toString(),
-      facebook: (j['facebook'] ?? '').toString(),
-      linkedin: (j['linkedin'] ?? '').toString(),
-      tiktok: (j['tiktok'] ?? '').toString(),
-      youtube: (j['youtube'] ?? '').toString(),
-      x: (j['x'] ?? '').toString(),
-      fbPixel: (j['fbPixel'] ?? '').toString(),
-      googleAdsTag: (j['googleAdsTag'] ?? '').toString(),
-      analytics: (j['analytics'] ?? '').toString(),
-      cms: (j['cms'] ?? '').toString(),
-      mobileFriendly: (j['mobileFriendly'] ?? '').toString(),
-      fetchStatus: (j['fetchStatus'] ?? '').toString(),
-      placeId: (j['placeId'] ?? '').toString(),
-      intentScore: (j['intentScore'] is int) ? j['intentScore'] as int : 0,
-    );
+  /// Copies the collected data (not the identity fields) from [o].
+  ///
+  /// A cached entry may be incomplete (older app version, a place whose site
+  /// scan failed). Never let it wipe something that is already known.
+  void copyFrom(Lead o) {
+    if (o.phone.isNotEmpty) phone = o.phone;
+    if (o.emails.isNotEmpty) emails = o.emails;
+    if (o.website.isNotEmpty) website = o.website;
+    if (o.category.isNotEmpty) category = o.category;
+    if (o.address.isNotEmpty) address = o.address;
+    if (o.rating.isNotEmpty) rating = o.rating;
+    if (o.reviewCount.isNotEmpty) reviewCount = o.reviewCount;
+    if (o.instagram.isNotEmpty) instagram = o.instagram;
+    if (o.facebook.isNotEmpty) facebook = o.facebook;
+    if (o.linkedin.isNotEmpty) linkedin = o.linkedin;
+    if (o.tiktok.isNotEmpty) tiktok = o.tiktok;
+    if (o.youtube.isNotEmpty) youtube = o.youtube;
+    if (o.x.isNotEmpty) x = o.x;
+    if (o.fetchStatus.isNotEmpty) fetchStatus = o.fetchStatus;
+    detailsDone = detailsDone || o.detailsDone;
+    updateScore();
   }
 
   static const List<String> csvHeaders = [
@@ -116,40 +108,82 @@ class Lead {
     'tiktok',
     'youtube',
     'x',
-    'fb_pixel',
-    'google_ads_tag',
-    'analytics',
-    'cms',
-    'mobile_friendly',
-    'intent_score',
+    'data_score',
     'website_fetch_status',
     'place_id',
+    'maps_url',
   ];
 
-  List<String> toCsvRow() {
-    return [
-      title,
-      phone,
-      emails,
-      website,
-      category,
-      address,
-      rating,
-      reviewCount,
-      instagram,
-      facebook,
-      linkedin,
-      tiktok,
-      youtube,
-      x,
-      fbPixel,
-      googleAdsTag,
-      analytics,
-      cms,
-      mobileFriendly,
-      intentScore.toString(),
-      fetchStatus,
-      placeId,
-    ];
+  List<String> toCsvRow() => [
+        title,
+        phone,
+        emails,
+        website,
+        category,
+        address,
+        rating,
+        reviewCount,
+        instagram,
+        facebook,
+        linkedin,
+        tiktok,
+        youtube,
+        x,
+        score.toString(),
+        fetchStatus,
+        placeId,
+        mapsUrl,
+      ];
+
+  Map<String, dynamic> toJson() => {
+        'title': title,
+        'phone': phone,
+        'emails': emails,
+        'website': website,
+        'category': category,
+        'address': address,
+        'rating': rating,
+        'reviewCount': reviewCount,
+        'instagram': instagram,
+        'facebook': facebook,
+        'linkedin': linkedin,
+        'tiktok': tiktok,
+        'youtube': youtube,
+        'x': x,
+        'fetchStatus': fetchStatus,
+        'placeId': placeId,
+        'mapsUrl': mapsUrl,
+        'detailsDone': detailsDone,
+        'score': score,
+      };
+
+  factory Lead.fromJson(Map<String, dynamic> j) {
+    String s(String k) => (j[k] ?? '').toString();
+    var placeId = s('placeId');
+    var mapsUrl = s('mapsUrl');
+    // Older saved jobs stored the full URL in placeId.
+    if (mapsUrl.isEmpty && placeId.startsWith('http')) mapsUrl = placeId;
+    final rawScore = j['score'] ?? j['intentScore'] ?? 0;
+    return Lead(
+      title: s('title'),
+      phone: s('phone'),
+      emails: s('emails'),
+      website: s('website'),
+      category: s('category'),
+      address: s('address'),
+      rating: s('rating'),
+      reviewCount: s('reviewCount'),
+      instagram: s('instagram'),
+      facebook: s('facebook'),
+      linkedin: s('linkedin'),
+      tiktok: s('tiktok'),
+      youtube: s('youtube'),
+      x: s('x'),
+      fetchStatus: s('fetchStatus'),
+      placeId: placeId,
+      mapsUrl: mapsUrl,
+      detailsDone: j['detailsDone'] == true,
+      score: rawScore is int ? rawScore : int.tryParse(rawScore.toString()) ?? 0,
+    );
   }
 }
