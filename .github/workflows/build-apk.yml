@@ -36,6 +36,7 @@ jobs:
         run: |
           sed -i 's#<manifest xmlns:android="http://schemas.android.com/apk/res/android">#<manifest xmlns:android="http://schemas.android.com/apk/res/android">\n    <uses-permission android:name="android.permission.INTERNET"/>#' android/app/src/main/AndroidManifest.xml
           sed -i 's#android:label="[^"]*"#android:label="GM Scraper"#' android/app/src/main/AndroidManifest.xml
+          sed -i 's#<application#<application android:requestLegacyExternalStorage="true"#' android/app/src/main/AndroidManifest.xml
           sed -i 's#<uses-permission android:name="android.permission.INTERNET"/>#<uses-permission android:name="android.permission.INTERNET"/>\n    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="29"/>\n    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32"/>\n    <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE"/>#' android/app/src/main/AndroidManifest.xml
           sed -i 's#<uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE"/>#<uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE"/>\n    <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>\n    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC"/>\n    <uses-permission android:name="android.permission.WAKE_LOCK"/>\n    <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>#' android/app/src/main/AndroidManifest.xml
 
@@ -64,15 +65,15 @@ jobs:
 
       - name: Name the APK
         run: |
-          cp build/app/outputs/flutter-apk/app-release.apk "GM-Scraper-v1.0.5-build$GITHUB_RUN_NUMBER.apk"
+          cp build/app/outputs/flutter-apk/app-release.apk "GM-Scraper-v1.0.6-build$GITHUB_RUN_NUMBER.apk"
           ls -la *.apk
 
       - name: Create Release and upload APK
         uses: ncipollo/release-action@v1
         with:
-          tag: v1.0.5-build${{ github.run_number }}
-          name: GM Scraper v1.0.5 (build ${{ github.run_number }})
-          artifacts: "GM-Scraper-v1.0.5-build*.apk"
+          tag: v1.0.6-build${{ github.run_number }}
+          name: GM Scraper v1.0.6 (build ${{ github.run_number }})
+          artifacts: "GM-Scraper-v1.0.6-build*.apk"
           allowUpdates: false
           generateReleaseNotes: true
-          body: "GM Scraper v1.0.5 - WebView engine with real place names, auto-scroll for full results, GM Scraper branding, versioned APK naming."
+          body: "GM Scraper v1.0.6 - WebView engine with real place names, auto-scroll for full results, GM Scraper branding, versioned APK naming."

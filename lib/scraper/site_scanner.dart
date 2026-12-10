@@ -156,8 +156,32 @@ class SiteScanner {
   }
 
   String _first(String html, String pattern) {
-    final m = RegExp(pattern).firstMatch(html);
-    return m == null ? '' : m.group(0)!;
+    for (final m in RegExp(pattern).allMatches(html)) {
+      final v = m.group(0)!;
+      if (_isTemplateLink(v)) continue;
+      return v;
+    }
+    return '';
+  }
+
+  /// استبعاد روابط القوالب والمطورين (ليست حسابات الشركة).
+  bool _isTemplateLink(String u) {
+    const bad = [
+      'theme',
+      'author',
+      'developer',
+      'wordpress.org',
+      'wix.com',
+      'godaddy',
+      'template',
+      '/plugins/',
+      '/users/',
+    ];
+    final l = u.toLowerCase();
+    for (final b in bad) {
+      if (l.contains(b)) return true;
+    }
+    return false;
   }
 
   bool _isOkEmail(String e) {

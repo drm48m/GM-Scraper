@@ -187,6 +187,14 @@ class _HomeScreenState extends State<HomeScreen> {
             ),
           ),
           const SizedBox(height: 12),
+          if (state.leads.isNotEmpty && !state.running) ...[
+            const SizedBox(height: 8),
+            OutlinedButton.icon(
+              onPressed: state.clearResults,
+              icon: const Icon(Icons.delete_sweep_outlined),
+              label: const Text('مسح النتائج المحفوظة'),
+            ),
+          ],
           if (state.canResume && !state.running) ...[
             const SizedBox(height: 8),
             Card(

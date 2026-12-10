@@ -236,15 +236,16 @@ class ScraperState extends ChangeNotifier {
     }
 
     if (startOrder <= 2 && settings.scanSites && !cancelled && leads.isNotEmpty) {
-      for (var i = 0; i < leads.length; i++) {
+      final scanLimit =
+          leads.length < settings.maxSites ? leads.length : settings.maxSites;
+      for (var i = 0; i < scanLimit; i++) {
         if (cancelled) break;
-        if (i >= settings.maxSites) break;
         if (startPhase == 'scan' && i < startIndex) continue;
         if (leads[i].fetchStatus.isNotEmpty) continue;
         status = 'فحص مواقع الشركات (' +
             (i + 1).toString() +
             ' من ' +
-            leads.length.toString() +
+            scanLimit.toString() +
             ')...';
         await scanner.scan(
           leads[i],
@@ -267,15 +268,13 @@ class ScraperState extends ChangeNotifier {
             }
           } catch (_) {}
         }
-        progress = 0.7 + 0.3 * (i + 1) / leads.length;
+        progress = 0.7 + 0.3 * (i + 1) / scanLimit;
         await _saveJob('scan', i + 1);
         _notify();
       }
     }
 
-    if (settings.withTech) {
-      leads.sort((a, b) => b.intentScore.compareTo(a.intentScore));
-    }
+    leads.sort((a, b) => b.intentScore.compareTo(a.intentScore));
 
     if (cancelled) {
       status = 'أُلغيت المهمة — يمكن استئنافها لاحقاً';
@@ -298,6 +297,15 @@ class ScraperState extends ChangeNotifier {
     progress = 1;
     running = false;
     _notify();
+  }
+
+  Future<void> clearResults() async {
+    leads.clear();
+    jobPhase = 'done';
+    jobIndex = 0;
+    await _saveJob('done', 0);
+    status = 'تم مسح النتائج المحفوظة';
+    notifyListeners();
   }
 
   bool get canResume => jobPhase != 'done' && jobQuery.isNotEmpty && !running;
@@ -396,15 +404,6 @@ class ScraperState extends ChangeNotifier {
     var v = s.trim();
     if (v.startsWith('Address:')) v = v.substring(8).trim();
     return v;
-  }
-
-  Future<void> _saveLeads() async {
-    try {
-      final dir = await getApplicationDocumentsDirectory();
-      final file = File(dir.path + '/last_results.json');
-      final data = leads.map((l) => l.toJson()).toList();
-      await file.writeAsString(jsonEncode(data));
-    } catch (_) {}
   }
 
   Future<void> loadSavedLeads() async {

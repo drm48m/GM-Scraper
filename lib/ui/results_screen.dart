@@ -72,7 +72,20 @@ class _ResultsScreenState extends State<ResultsScreen> {
               Expanded(
                 child: OutlinedButton.icon(
                   onPressed:
-                      rows.isEmpty ? null : () => CsvExporter.saveAndShare(rows),
+                      rows.isEmpty
+                          ? null
+                          : () async {
+                              try {
+                                await CsvExporter.saveAndShare(rows);
+                              } catch (e) {
+                                if (!context.mounted) return;
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  const SnackBar(
+                                      content:
+                                          Text('فشلت المشاركة — جرّب حفظ الملف أولاً')),
+                                );
+                              }
+                            },
                   icon: const Icon(Icons.share),
                   label: const Text('مشاركة'),
                 ),
