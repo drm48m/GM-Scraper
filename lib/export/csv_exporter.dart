@@ -1,6 +1,5 @@
 import 'dart:io';
 
-import 'package:media_store_plus/media_store_plus.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:share_plus/share_plus.dart';
@@ -23,30 +22,13 @@ class CsvExporter {
     return '"' + s + '"';
   }
 
-  /// الحفظ: MediaStore أولاً (بدون أذونات خطرة)، ثم محاولات بديلة.
+  /// الحفظ في Downloads/GM-Scraper ثم احتياطيات.
   static Future<String> save(List<Lead> leads) async {
+    await _ensureStoragePermission();
     final name =
         'leads_' + DateTime.now().millisecondsSinceEpoch.toString() + '.csv';
     final content = '\uFEFF' + build(leads);
 
-    // 1) MediaStore — بدون إذن التخزين الخطر (Android 10+)
-    try {
-      final tmpDir = await getTemporaryDirectory();
-      final temp = File(tmpDir.path + '/' + name);
-      await temp.writeAsString(content);
-      final info = await MediaStore().saveFile(
-        tempFilePath: temp.path,
-        dirType: DirType.download,
-        dirName: DirName.download,
-        relativePath: 'GM-Scraper',
-      );
-      if (info != null) {
-        return 'Downloads/GM-Scraper/' + info.name;
-      }
-    } catch (_) {}
-
-    // 2) كتابة مباشرة (احتياطية — تحتاج إذناً)
-    await _ensureStoragePermission();
     final candidates = <String>[
       '/storage/emulated/0/Download/GM-Scraper',
       '/storage/emulated/0/Download',
@@ -61,7 +43,6 @@ class CsvExporter {
       } catch (_) {}
     }
 
-    // 3) مخزن التطبيق (آخر حل)
     final dir = await getApplicationDocumentsDirectory();
     final file = File(dir.path + '/' + name);
     await file.writeAsString(content);
