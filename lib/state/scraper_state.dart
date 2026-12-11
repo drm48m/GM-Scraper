@@ -381,8 +381,12 @@ class ScraperState extends ChangeNotifier {
       if (page.status == 'load-error' ||
           page.status == 'timeout' ||
           page.status == 'nav-error' ||
+          page.status == 'page-error' ||
           page.status == 'init-error') {
-        lastError = _pageStatusMessage(page.status);
+        lastError = _pageStatusMessage(page.status) +
+            (browser.lastErrorCode == 0
+                ? ''
+                : ' (كود ' + browser.lastErrorCode.toString() + ')');
       }
 
       var found = maps.parseLinks(page.linksJson);
@@ -878,6 +882,8 @@ class ScraperState extends ChangeNotifier {
         return 'الشبكة بطيئة — صفحة البحث تجاوزت المهلة. جرّب اتصالاً أسرع أو أعد المحاولة';
       case 'nav-error':
         return 'فشل تحميل الصفحة (خطأ تنقل) — أعد المحاولة، وحدّث Android System WebView';
+      case 'page-error':
+        return 'جوجل/المتصفح أعادا خطأ تحميل للصفحة';
       case 'load-error':
       default:
         return 'تعذر تحميل صفحة البحث — تأكد من الإنترنت';

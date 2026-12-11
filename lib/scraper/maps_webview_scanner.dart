@@ -195,8 +195,14 @@ class MapsBrowser {
         if (d != null && !d.isCompleted) d.complete();
       },
       onReceivedError: (c, req, err) {
+        // ERR_ABORTED (-3) is a normal "navigation cancelled" event that
+        // WebView fires on redirects and replaced loads — not a failure.
+        final code = err.errorCode ?? 0;
+        if (code == -3) return;
         if (req.isForMainFrame == true) {
           _loadError = true;
+          _lastGoError = 'page-error';
+          _lastErrorCode = code;
           final d = _loadDone;
           if (d != null && !d.isCompleted) d.complete();
         }
@@ -239,6 +245,9 @@ class MapsBrowser {
   // --------------------------------------------------------- primitives ----
 
   String _lastGoError = '';
+  int _lastErrorCode = 0;
+
+  int get lastErrorCode => _lastErrorCode;
 
   Future<bool> _go(String url, Duration timeout) async {
     final c = _c;
@@ -260,7 +269,18 @@ class MapsBrowser {
       _lastGoError = 'nav-error';
       return false;
     }
-    return !_loadError;
+    if (!_loadError) return true;
+    // فحص أخير: أحياناً يصل خطأ بعد تحميل الصفحة فعلاً — نتأكد من المحتوى.
+    return await _looksLoaded();
+  }
+
+  Future<bool> _looksLoaded() async {
+    try {
+      final html = await currentHtml();
+      return html.length > 3000;
+    } catch (_) {
+      return false;
+    }
   }
 
   Future<String> _js(String src) async {
