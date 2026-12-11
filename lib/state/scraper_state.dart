@@ -323,7 +323,17 @@ class ScraperState extends ChangeNotifier {
     }
 
     final searchQuery = jobCity.isEmpty ? jobQuery : '$jobQuery in $jobCity';
-    final seen = <String>{for (final l in leads) l.placeId};
+    // Older saved jobs sometimes used the full Maps URL as placeId. Normalize
+    // those identities before comparing new results, otherwise resuming a job
+    // can add the same business a second time under its newer feature id.
+    final seen = <String>{};
+    for (final lead in leads) {
+      final key = _identityFor(lead);
+      if (key.isNotEmpty) {
+        lead.placeId = key;
+        seen.add(key);
+      }
+    }
 
     for (var p = startPoint; p < points.length; p++) {
       if (cancelled || _halted) break;
@@ -398,10 +408,11 @@ class ScraperState extends ChangeNotifier {
             '--- منطقة ${p + 1} ---\nstatus=${page.status} | links=${page.count} | leads=${found.length}\n');
       }
       for (final l in found) {
-        if (seen.add(l.placeId)) {
-          _applyCache(l);
-          leads.add(l);
-        }
+        final key = _identityFor(l);
+        if (key.isEmpty || !seen.add(key)) continue;
+        l.placeId = key;
+        _applyCache(l);
+        leads.add(l);
       }
       if (page.status == 'ok') {
         _blockStrikes = 0;
@@ -725,6 +736,15 @@ class ScraperState extends ChangeNotifier {
   }
 
   // ---------------------------------------------------------------- cache ----
+
+  String _identityFor(Lead lead) {
+    final savedId = lead.placeId.trim();
+    if (savedId.startsWith('http://') || savedId.startsWith('https://')) {
+      return MapsClient.placeKey(savedId, lead.title);
+    }
+    if (savedId.isNotEmpty) return savedId.toLowerCase();
+    return MapsClient.placeKey(lead.mapsUrl, lead.title);
+  }
 
   void _applyCache(Lead l) {
     final c = _cache.get(l.placeId);

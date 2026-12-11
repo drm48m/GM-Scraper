@@ -15,27 +15,47 @@ class MapsClient {
     headers: {
       // Nominatim's usage policy asks for an identifiable client; a browser UA
       // here would be dishonest and gets the IP blocked instead.
-      'User-Agent': 'GM-Scraper/1.2 (Flutter app; contact: app owner)',
+      'User-Agent': 'GM-Scraper/1.3.2 (Flutter Android application)',
       'Accept-Language': 'en',
     },
   ));
 
   /// City name -> [lat, lng] using OpenStreetMap Nominatim. Null on failure.
   Future<List<double>?> geocode(String city) async {
-    if (city.trim().isEmpty) return null;
+    final place = city.trim();
+    if (place.isEmpty) return null;
     try {
       final r = await _dio.get(
         'https://nominatim.openstreetmap.org/search',
-        queryParameters: {'q': city, 'format': 'json', 'limit': 1},
+        queryParameters: {'q': place, 'format': 'jsonv2', 'limit': 1},
+        options: Options(
+          receiveTimeout: const Duration(seconds: 12),
+          sendTimeout: const Duration(seconds: 8),
+        ),
       );
       final data = r.data;
-      if (data is List && data.isNotEmpty) {
-        final lat = double.tryParse(data[0]['lat'].toString());
-        final lng = double.tryParse(data[0]['lon'].toString());
-        if (lat != null && lng != null) return [lat, lng];
+      if (r.statusCode != 200 ||
+          data is! List ||
+          data.isEmpty ||
+          data.first is! Map) {
+        return null;
       }
-    } catch (_) {}
-    return null;
+      final lat = double.tryParse(data.first['lat']?.toString() ?? '');
+      final lng = double.tryParse(data.first['lon']?.toString() ?? '');
+      if (lat == null ||
+          lng == null ||
+          !lat.isFinite ||
+          !lng.isFinite ||
+          lat < -90 ||
+          lat > 90 ||
+          lng < -180 ||
+          lng > 180) {
+        return null;
+      }
+      return [lat, lng];
+    } catch (_) {
+      return null;
+    }
   }
 
   /// Builds the Maps search URL.
@@ -76,7 +96,15 @@ class MapsClient {
     final out = <String, Lead>{};
     for (final item in decoded) {
       if (item is! Map) continue;
-      final href = (item['href'] ?? '').toString();
+      final href = (item['href'] ?? '').toString().trim();
+      final uri = Uri.tryParse(href);
+      if (uri == null ||
+          uri.scheme != 'https' ||
+          uri.userInfo.isNotEmpty ||
+          !(uri.host == 'google.com' || uri.host.endsWith('.google.com')) ||
+          !uri.path.contains('/maps/place/')) {
+        continue;
+      }
       final card = (item['card'] ?? '').toString();
       var name = (item['aria'] ?? '').toString().trim();
       if (name.isEmpty) name = _nameFromHref(href);
@@ -104,7 +132,18 @@ class MapsClient {
     final out = <String, Lead>{};
     final re = RegExp(r'href="([^"]*/maps/place/[^"]+)"');
     for (final m in re.allMatches(html)) {
-      final href = m.group(1)!.replaceAll('&amp;', '&');
+      final rawHref = m.group(1)!.replaceAll('&amp;', '&');
+      final uri = Uri.tryParse(rawHref);
+      if (uri == null) continue;
+      final resolved = Uri.https('www.google.com', '/').resolveUri(uri);
+      if (resolved.scheme != 'https' ||
+          resolved.userInfo.isNotEmpty ||
+          !(resolved.host == 'google.com' ||
+              resolved.host.endsWith('.google.com')) ||
+          !resolved.path.contains('/maps/place/')) {
+        continue;
+      }
+      final href = resolved.toString();
       final name = _nameFromHref(href);
       if (!_isRealName(name)) continue;
       final key = placeKey(href, name);

@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:maps_lead_kit/core/text_utils.dart';
 import 'package:maps_lead_kit/export/csv_exporter.dart';
@@ -20,6 +22,47 @@ void main() {
     final k = MapsClient.placeKey(
         'https://www.google.com/maps/place/X/data=!4m2!3m1!1s0x151d1b:0xabc123', 'X');
     expect(k, '0x151d1b:0xabc123');
+  });
+
+  test('Maps link parser keeps Google place links and de-duplicates ids', () {
+    final maps = MapsClient();
+    final links = [
+      {
+        'href': 'https://www.google.com/maps/place/Example+Cafe/data=!1s0xabc:0x123',
+        'aria': 'Example Cafe',
+        'card': 'Example Cafe\nCafe'
+      },
+      {
+        'href': 'https://www.google.com/maps/place/Example+Cafe/data=!1s0xabc:0x123&entry=ttu',
+        'aria': 'Example Cafe',
+        'card': 'Example Cafe\nCafe'
+      },
+      {
+        'href': 'https://evil.example/maps/place/Fake+Cafe',
+        'aria': 'Fake Cafe',
+        'card': ''
+      },
+      {
+        'href': 'javascript:alert(1)',
+        'aria': 'Injected Cafe',
+        'card': ''
+      },
+    ];
+    final parsed = maps.parseLinks(jsonEncode(links));
+    expect(parsed, hasLength(1));
+    expect(parsed.single.title, 'Example Cafe');
+    expect(parsed.single.placeId, '0xabc:0x123');
+  });
+
+  test('HTML fallback rejects non-Google place URLs', () {
+    final maps = MapsClient();
+    final parsed = maps.parseHtmlLinks(
+      '<a href="https://evil.example/maps/place/Fake+Cafe">Fake</a>'
+      '<a href="//evil.example/maps/place/Also+Fake">Fake 2</a>'
+      '<a href="/maps/place/Real+Cafe/data=!1s0xabc:0x123">Real</a>',
+    );
+    expect(parsed, hasLength(1));
+    expect(parsed.single.title, 'Real Cafe');
   });
 
   test('csv keeps phone as text and escapes formulas', () {
@@ -73,8 +116,18 @@ void main() {
     expect(SiteScanner.isPrivateHost('100.64.0.1'), isTrue);
     expect(SiteScanner.isPrivateHost('localhost'), isTrue);
     expect(SiteScanner.isPrivateHost('[::1]'), isTrue);
+    expect(SiteScanner.isPrivateHost('10.0.0.1'), isTrue);
+    expect(SiteScanner.isPrivateHost('169.254.1.1'), isTrue);
+    expect(SiteScanner.isPrivateHost('172.16.0.1'), isTrue);
+    expect(SiteScanner.isPrivateHost('192.168.1.1'), isTrue);
+    expect(SiteScanner.isPrivateHost('fc00::1'), isTrue);
+    expect(SiteScanner.isPrivateHost('fe80::1'), isTrue);
+    expect(SiteScanner.isPrivateHost('::ffff:192.168.1.1'), isTrue);
+    expect(SiteScanner.isPrivateHost('999.1.1.1'), isTrue);
+    expect(SiteScanner.isPrivateHost('127.1'), isTrue);
     expect(SiteScanner.isPrivateHost('example.com'), isFalse);
     expect(SiteScanner.isPrivateHost('8.8.8.8'), isFalse);
+    expect(SiteScanner.isPrivateHost('2001:4860:4860::8888'), isFalse);
   });
 
   test('csv phone mark can be turned off', () {

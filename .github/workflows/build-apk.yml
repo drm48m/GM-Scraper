@@ -80,8 +80,7 @@ jobs:
       - name: Analyze (errors fail the build; infos and warnings do not)
         run: flutter analyze --no-fatal-infos --no-fatal-warnings
 
-      - name: Unit tests (reported in the log, never block the APK)
-        continue-on-error: true
+      - name: Unit tests
         run: flutter test
 
       - name: Patch plugin ProGuard file (Gradle 9 compatibility)

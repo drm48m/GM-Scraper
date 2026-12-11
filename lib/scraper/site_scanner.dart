@@ -244,15 +244,17 @@ class SiteScanner {
     }
     final v4 = RegExp(r'^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$').firstMatch(h);
     if (v4 != null) {
-      return _privateV4([for (var i = 1; i <= 4; i++) int.parse(v4.group(i)!)]);
+      final octets = [for (var i = 1; i <= 4; i++) int.parse(v4.group(i)!)];
+      // Invalid dotted-quad literals must not be treated as public hostnames.
+      if (octets.any((value) => value > 255)) return true;
+      return _privateV4(octets);
     }
+    // Reject non-standard numeric IPv4 forms (for example 127.1 or integer IPs).
+    if (RegExp(r'^[0-9.]+$').hasMatch(h)) return true;
     if (h.contains(':')) {
-      return h == '::1' ||
-          h == '::' ||
-          h.startsWith('fe80') ||
-          h.startsWith('fc') ||
-          h.startsWith('fd') ||
-          h.startsWith('::ffff:');
+      final address = InternetAddress.tryParse(h);
+      if (address == null) return true;
+      return _privateAddress(address);
     }
     return false;
   }
@@ -262,6 +264,11 @@ class SiteScanner {
     final c = b[1];
     if (a == 10 || a == 127 || a == 0) return true;
     if (a == 169 && c == 254) return true;
+    if (a == 192 && c == 0) return true;
+    if (a == 192 && c == 2) return true;
+    if (a == 198 && (c == 18 || c == 19)) return true;
+    if (a == 198 && c == 51) return true;
+    if (a == 203 && c == 0) return true;
     if (a == 172 && c >= 16 && c <= 31) return true;
     if (a == 192 && c == 168) return true;
     if (a == 100 && c >= 64 && c <= 127) return true;
@@ -276,7 +283,13 @@ class SiteScanner {
       return _privateV4(raw);
     }
     if (a.type == InternetAddressType.IPv6 && raw.length == 16) {
-      return (raw[0] & 0xfe) == 0xfc; // unique local fc00::/7
+      // IPv4-mapped IPv6 addresses must be checked using their embedded IPv4.
+      final isMapped = raw.take(10).every((b) => b == 0) &&
+          raw[10] == 0xff && raw[11] == 0xff;
+      if (isMapped) return _privateV4(raw.sublist(12));
+      return (raw[0] & 0xfe) == 0xfc || // unique local fc00::/7
+          (raw[0] == 0xfe && (raw[1] & 0xc0) == 0x80) || // link-local fe80::/10
+          raw.every((b) => b == 0); // unspecified ::
     }
     return false;
   }
@@ -290,15 +303,24 @@ class SiteScanner {
     } catch (_) {
       return false;
     }
-    if (u.scheme != 'http' && u.scheme != 'https') return false;
+    if ((u.scheme != 'http' && u.scheme != 'https') ||
+        u.host.isEmpty ||
+        u.userInfo.isNotEmpty) {
+      return false;
+    }
     if (isPrivateHost(u.host)) return false;
+    // Fail closed: if DNS cannot be verified, do not make the request.
+    // This avoids treating DNS errors/timeouts as permission to connect.
     try {
-      final addrs =
-          await InternetAddress.lookup(u.host).timeout(const Duration(seconds: 4));
-      for (final a in addrs) {
-        if (_privateAddress(a)) return false;
+      final addrs = await InternetAddress.lookup(u.host)
+          .timeout(const Duration(seconds: 4));
+      if (addrs.isEmpty) return false;
+      for (final address in addrs) {
+        if (_privateAddress(address)) return false;
       }
-    } catch (_) {}
+    } catch (_) {
+      return false;
+    }
     return true;
   }
 
@@ -336,7 +358,7 @@ class SiteScanner {
     int rank(MapEntry<String, bool> e) {
       final domain = e.key.split('@').last;
       final same = host.isNotEmpty &&
-          (domain.endsWith(host) || host.endsWith(domain));
+          (domain == host || domain.endsWith('.$host'));
       return (same ? 0 : 2) + (e.value ? 0 : 1);
     }
 

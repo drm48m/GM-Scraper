@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
+import 'dart:io';
 
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 
@@ -67,7 +68,7 @@ class MapsBrowser {
   // ---------------------------------------------------------------- JS ----
 
   static const String _linksJs =
-      r'''(function(){try{var out=[];var seen={};var L=document.links;for(var i=0;i<L.length;i++){var a=L[i];var h=a.href||'';if(h.indexOf('/maps/place/')<0)continue;if(seen[h])continue;seen[h]=1;var p=a.parentElement;var t='';try{t=p&&p.innerText?p.innerText.slice(0,150):'';}catch(e){}out.push({href:h,aria:a.getAttribute('aria-label')||'',card:t});if(out.length>=250)break;}return JSON.stringify(out);}catch(e){return 'ERR:'+(e&&e.message?e.message:'unknown');}})()''';
+      r'''(function(){try{var out=[];var seen={};var L=document.links;for(var i=0;i<L.length;i++){var a=L[i];var h=a.href||'';if(h.indexOf('/maps/place/')<0)continue;if(seen[h])continue;seen[h]=1;var p=a.parentElement;var t='';try{t=p&&p.innerText?p.innerText.slice(0,180):'';}catch(e){}out.push({href:h,aria:a.getAttribute('aria-label')||'',card:t});if(out.length>=1000)break;}return JSON.stringify(out);}catch(e){return '[]';}})()''';
 
   /// Finds the scrolling results list: Google's role=feed container, or (for
   /// other layouts such as mobile) the nearest scrollable parent of a place link.
@@ -180,12 +181,19 @@ class MapsBrowser {
     final h = HeadlessInAppWebView(
       initialSettings: InAppWebViewSettings(
         javaScriptEnabled: true,
+        useShouldOverrideUrlLoading: true,
         // null = the WebView sends the device's own User-Agent, which is what
         // keeps the fingerprint consistent (mobile UA on a mobile device).
         userAgent: desktop ? _desktopUA : null,
         mediaPlaybackRequiresUserGesture: true,
         transparentBackground: true,
       ),
+      shouldOverrideUrlLoading: (controller, navigationAction) async {
+        final requestUrl = navigationAction.request.url?.toString() ?? '';
+        return await _isAllowedNavigation(requestUrl)
+            ? NavigationActionPolicy.ALLOW
+            : NavigationActionPolicy.CANCEL;
+      },
       onWebViewCreated: (c) {
         _c = c;
         if (!ready.isCompleted) ready.complete();
@@ -249,10 +257,86 @@ class MapsBrowser {
 
   String get lastErrorDetail => _lastErrorDetail;
 
+  /// Validate top-level browser navigations before allowing them.
+  /// DNS failures are rejected rather than treated as safe.
+  Future<bool> _isAllowedNavigation(String rawUrl) async {
+    final uri = Uri.tryParse(rawUrl);
+    if (uri == null ||
+        (uri.scheme != 'http' && uri.scheme != 'https') ||
+        uri.host.isEmpty ||
+        uri.userInfo.isNotEmpty) {
+      return false;
+    }
+
+    final host = uri.host.toLowerCase().replaceAll('[', '').replaceAll(']', '');
+    if (host == 'localhost' ||
+        host.endsWith('.localhost') ||
+        host.endsWith('.local') ||
+        host.endsWith('.internal') ||
+        host.endsWith('.lan') ||
+        host.endsWith('.home') ||
+        host.endsWith('.test') ||
+        host.endsWith('.invalid')) {
+      return false;
+    }
+
+    bool isPrivateAddress(InternetAddress address) {
+      if (address.isLoopback || address.isLinkLocal || address.isMulticast) {
+        return true;
+      }
+      final bytes = address.rawAddress;
+      if (address.type == InternetAddressType.IPv4) {
+        final a = bytes[0];
+        final b = bytes[1];
+        return a == 0 || a == 10 || a == 127 || a >= 224 ||
+            (a == 169 && b == 254) ||
+            (a == 172 && b >= 16 && b <= 31) ||
+            (a == 192 && (b == 0 || b == 2 || b == 168)) ||
+            (a == 100 && b >= 64 && b <= 127) ||
+            (a == 198 && (b == 18 || b == 19 || b == 51)) ||
+            (a == 203 && b == 0);
+      }
+      if (address.type == InternetAddressType.IPv6) {
+        final mapped = bytes.take(10).every((v) => v == 0) &&
+            bytes[10] == 255 && bytes[11] == 255;
+        if (mapped) {
+          final v4 = bytes.sublist(12);
+          final a = v4[0];
+          final b = v4[1];
+          return a == 0 || a == 10 || a == 127 || a >= 224 ||
+              (a == 169 && b == 254) ||
+              (a == 172 && b >= 16 && b <= 31) ||
+              (a == 192 && (b == 0 || b == 2 || b == 168)) ||
+              (a == 100 && b >= 64 && b <= 127);
+        }
+        return (bytes[0] & 0xfe) == 0xfc ||
+            (bytes[0] == 0xfe && (bytes[1] & 0xc0) == 0x80) ||
+            bytes.every((v) => v == 0);
+      }
+      return true;
+    }
+
+    final literal = InternetAddress.tryParse(host);
+    if (literal != null) return !isPrivateAddress(literal);
+    if (RegExp(r'^[0-9.]+$').hasMatch(host)) return false;
+
+    try {
+      final addresses = await InternetAddress.lookup(host)
+          .timeout(const Duration(seconds: 4));
+      return addresses.isNotEmpty && !addresses.any(isPrivateAddress);
+    } catch (_) {
+      return false;
+    }
+  }
+
   Future<bool> _go(String url, Duration timeout) async {
     final c = _c;
     if (c == null) {
       _lastGoError = 'init-error';
+      return false;
+    }
+    if (!await _isAllowedNavigation(url)) {
+      _lastGoError = 'blocked-url';
       return false;
     }
     _loadError = false;
@@ -388,38 +472,55 @@ class MapsBrowser {
       return SearchPage('no-feed', '[]', cur, 0);
     }
 
-    var stable = 0;
-    var last = -1;
+    // Google Maps virtualizes result cards: old anchors can disappear from
+    // the DOM as the user scrolls. Snapshot and merge after every movement,
+    // instead of reading only the final DOM and silently losing earlier cards.
+    final collected = <String, Map<String, dynamic>>{};
+    Future<void> captureVisibleLinks() async {
+      final raw = await _js(_linksJs);
+      try {
+        final decoded = jsonDecode(raw);
+        if (decoded is! List) return;
+        for (final item in decoded) {
+          if (item is! Map) continue;
+          final href = (item['href'] ?? '').toString().trim();
+          if (href.isEmpty) continue;
+          collected.putIfAbsent(href, () => Map<String, dynamic>.from(item));
+        }
+      } catch (_) {
+        // A transient DOM/script error should not discard snapshots already read.
+      }
+    }
+
+    await captureVisibleLinks();
+    var stableRounds = 0;
+    var lastUniqueCount = collected.length;
     for (var round = 0; round < maxRounds && !isCancelled(); round++) {
-      final step = 1200 + _rng.nextInt(1800);
+      final step = 1000 + _rng.nextInt(1000);
       final toBottom = round % 4 == 3;
       await _js(
         "(function(){$_feedFn var f=gmFeed();"
         "${toBottom ? '(f?f.scrollTo(0,f.scrollHeight):window.scrollTo(0,document.body.scrollHeight));' : '(f?f.scrollBy(0,$step):window.scrollBy(0,$step));'}"
         "return 1;})()",
       );
-      await Future.delayed(Duration(milliseconds: 900 + _rng.nextInt(1100)));
-      final cnt = int.tryParse(await _js(
-              "String(document.querySelectorAll('a[href*=\"/maps/place/\"]').length)")) ??
-          0;
+      await Future.delayed(Duration(milliseconds: 1100 + _rng.nextInt(900)));
+      await captureVisibleLinks();
+
       final end = await _js(
           "(function(){$_feedFn var f=gmFeed();var t=(f||document.body).innerText||'';return (t.indexOf(\"You've reached the end\")>=0||t.indexOf('نهاية القائمة')>=0||t.indexOf('وصلت إلى النهاية')>=0)?'1':'0';})()");
       if (end == '1') break;
-      if (cnt == last) {
-        stable++;
-        if (stable >= 3) break;
+
+      if (collected.length == lastUniqueCount) {
+        stableRounds++;
+        if (stableRounds >= 5) break;
       } else {
-        stable = 0;
-        last = cnt;
+        stableRounds = 0;
+        lastUniqueCount = collected.length;
       }
     }
 
-    final links = await _js(_linksJs);
-    var count = 0;
-    try {
-      final d = jsonDecode(links);
-      if (d is List) count = d.length;
-    } catch (_) {}
+    final links = jsonEncode(collected.values.toList());
+    final count = collected.length;
     return SearchPage(count > 0 ? 'ok' : 'no-data', links, await _url(), count);
   }
 
