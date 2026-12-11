@@ -5,7 +5,7 @@ import 'dart:math';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 
 class SearchPage {
-  /// ok | no-data | no-feed | consent | blocked | load-error
+  /// ok | no-data | no-feed | consent | blocked | init-error | timeout | nav-error | load-error
   final String status;
   final String linksJson;
   final String url;
@@ -238,16 +238,26 @@ class MapsBrowser {
 
   // --------------------------------------------------------- primitives ----
 
+  String _lastGoError = '';
+
   Future<bool> _go(String url, Duration timeout) async {
     final c = _c;
-    if (c == null) return false;
+    if (c == null) {
+      _lastGoError = 'init-error';
+      return false;
+    }
     _loadError = false;
+    _lastGoError = '';
     final done = Completer<void>();
     _loadDone = done;
     try {
       await c.loadUrl(urlRequest: URLRequest(url: WebUri(url)));
       await done.future.timeout(timeout);
+    } on TimeoutException {
+      _lastGoError = 'timeout';
+      return false;
     } catch (_) {
+      _lastGoError = 'nav-error';
       return false;
     }
     return !_loadError;
@@ -313,9 +323,19 @@ class MapsBrowser {
     required bool Function() isCancelled,
     int maxRounds = 25,
   }) async {
-    if (!await _ensure()) return const SearchPage('load-error', '[]', '', 0);
-    if (!await _go(url, const Duration(seconds: 40))) {
-      return const SearchPage('load-error', '[]', '', 0);
+    if (!await _ensure()) return const SearchPage('init-error', '[]', '', 0);
+    var loaded = false;
+    for (var attempt = 0; attempt < 3 && !loaded; attempt++) {
+      if (attempt > 0) {
+        await Future.delayed(Duration(seconds: 4 + attempt * 4));
+        await restart();
+      }
+      loaded = await _go(url, Duration(seconds: attempt == 0 ? 120 : 90));
+      if (isCancelled()) break;
+    }
+    if (!loaded) {
+      final kind = _lastGoError.isEmpty ? 'load-error' : _lastGoError;
+      return SearchPage(kind, '[]', '', 0);
     }
     var cls = await _classify();
     if (cls == 'consent') {
@@ -387,7 +407,7 @@ class MapsBrowser {
 
   Future<PlaceDetails> placeDetails(String url) async {
     if (!await _ensure()) return const PlaceDetails();
-    if (!await _go(url, const Duration(seconds: 35))) {
+    if (!await _go(url, const Duration(seconds: 90))) {
       return const PlaceDetails();
     }
     var cls = await _classify();
@@ -444,7 +464,7 @@ class MapsBrowser {
   /// Renders a normal website (JavaScript executed) and returns its HTML.
   Future<String?> renderSite(String url) async {
     if (!await _ensure()) return null;
-    if (!await _go(url, const Duration(seconds: 30))) return null;
+    if (!await _go(url, const Duration(seconds: 90))) return null;
     await Future.delayed(const Duration(milliseconds: 2500));
     for (var i = 0; i < 2; i++) {
       await _js('window.scrollBy(0, document.body.scrollHeight);');

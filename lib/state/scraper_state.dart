@@ -378,8 +378,11 @@ class ScraperState extends ChangeNotifier {
         _halted = true;
         break;
       }
-      if (page.status == 'load-error') {
-        lastError = 'تعذر تحميل صفحة البحث — تأكد من الإنترنت';
+      if (page.status == 'load-error' ||
+          page.status == 'timeout' ||
+          page.status == 'nav-error' ||
+          page.status == 'init-error') {
+        lastError = _pageStatusMessage(page.status);
       }
 
       var found = maps.parseLinks(page.linksJson);
@@ -867,6 +870,20 @@ class ScraperState extends ChangeNotifier {
   /// Google's aria-label for a phone is often `📞 +970 59 ...`. The private-use
   /// block covers its icon font, and the symbol/pictograph blocks cover real
   /// emoji, so both are removed before the number is kept.
+  String _pageStatusMessage(String st) {
+    switch (st) {
+      case 'init-error':
+        return 'تعذر تشغيل المتصفح المخفي — حدّث Android System WebView من متجر Play ثم أعد المحاولة';
+      case 'timeout':
+        return 'الشبكة بطيئة — صفحة البحث تجاوزت المهلة. جرّب اتصالاً أسرع أو أعد المحاولة';
+      case 'nav-error':
+        return 'فشل تحميل الصفحة (خطأ تنقل) — أعد المحاولة، وحدّث Android System WebView';
+      case 'load-error':
+      default:
+        return 'تعذر تحميل صفحة البحث — تأكد من الإنترنت';
+    }
+  }
+
   String _cleanPhone(String s) {
     var v = normalizeDigits(s).replaceAll(RegExp(r'[\uE000-\uF8FF]'), '').trim();
     v = stripLabel(v);
