@@ -142,24 +142,23 @@ class SettingsScreen extends StatelessWidget {
                 },
               ),
               SwitchListTile(
-                title: const Text('تحويل تلقائي لوضع سطح المكتب'),
+                title: const Text('وضع سطح المكتب (دائم)'),
                 subtitle: const Text(
-                    'إذا ما ظهرت قائمة النتائج بالوضع الجوال، يجرّب وضع سطح المكتب مرة واحدة لحاله'),
-                value: s.autoFallback,
+                    'الافتراضي متصفح بشكل جوال لأنه أنسب لجهازك وأقل عرضة للحظر. فعّله فقط كحل أخير لو ما ظهرت نتائج على الجوال، وبعد ما تبعت تقرير التشخيص'),
+                value: s.desktopBrowser,
                 onChanged: (v) {
-                  s.autoFallback = v;
+                  s.desktopBrowser = v;
                   changed();
                   persist();
                 },
               ),
               SwitchListTile(
-                title: const Text('وضع سطح المكتب (دائم)'),
+                title: const Text('علامة حماية الهاتف لإكسيل'),
                 subtitle: const Text(
-                    'الافتراضي: متصفح بشكل جوال — هاد أأمن ضد الحظر لأنه بصمة الجهاز متطابقة. '
-                    'فعّله فقط لو التحويل التلقائي فشل'),
-                value: s.desktopBrowser,
+                    'فعّلها لو بتفتح الملف بإكسيل (بتحافظ على + والصفر). اطفيها لو بتنقل الأرقام لتطبيق أو أداة ثانية'),
+                value: s.csvPhoneMark,
                 onChanged: (v) {
-                  s.desktopBrowser = v;
+                  s.csvPhoneMark = v;
                   changed();
                   persist();
                 },

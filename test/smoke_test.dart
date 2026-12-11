@@ -1,7 +1,9 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:maps_lead_kit/core/text_utils.dart';
 import 'package:maps_lead_kit/export/csv_exporter.dart';
 import 'package:maps_lead_kit/models/lead.dart';
 import 'package:maps_lead_kit/scraper/maps_client.dart';
+import 'package:maps_lead_kit/scraper/site_scanner.dart';
 
 void main() {
   test('search URL does not force gl=us', () {
@@ -44,5 +46,41 @@ void main() {
     expect(back.title, 'T');
     expect(back.rating, '4.5');
     expect(back.score, 70);
+  });
+
+  test('arabic digits and known labels are normalised', () {
+    expect(normalizeDigits('٠٥٩٨ ١٥٧'), '0598 157');
+    expect(normalizeDigits('٤٫٥'), '4.5');
+    expect(normalizeDigits('۱۲۳'), '123');
+    expect(stripLabel('العنوان: شارع الجلاء'), 'شارع الجلاء');
+    expect(stripLabel('Address: 5 Main St'), '5 Main St');
+    expect(stripLabel('Gaza: Al-Rimal'), 'Gaza: Al-Rimal');
+  });
+
+  test('social pages are not treated as websites', () {
+    final f = classifySocialUrl('https://www.facebook.com/clinic.noor?ref=x');
+    expect(f?.field, 'facebook');
+    expect(f?.url, 'https://facebook.com/clinic.noor');
+    expect(classifySocialUrl('https://example.com'), isNull);
+    expect(classifySocialUrl('https://box.com/x'), isNull);
+    expect(classifySocialUrl('https://wa.me/970598157136')?.field, 'skip');
+    expect(classifySocialUrl('https://facebook.com')?.url, '');
+  });
+
+  test('private and local hosts are blocked', () {
+    expect(SiteScanner.isPrivateHost('192.168.1.1'), isTrue);
+    expect(SiteScanner.isPrivateHost('127.0.0.1'), isTrue);
+    expect(SiteScanner.isPrivateHost('100.64.0.1'), isTrue);
+    expect(SiteScanner.isPrivateHost('localhost'), isTrue);
+    expect(SiteScanner.isPrivateHost('[::1]'), isTrue);
+    expect(SiteScanner.isPrivateHost('example.com'), isFalse);
+    expect(SiteScanner.isPrivateHost('8.8.8.8'), isFalse);
+  });
+
+  test('csv phone mark can be turned off', () {
+    final l = Lead(title: 'A', phone: '+970 59 123 4567');
+    final csv = CsvExporter.build([l], phoneMark: false);
+    expect(csv.contains('\u200F'), isFalse);
+    expect(csv.contains('"+970 59 123 4567"'), isTrue);
   });
 }

@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:dio/dio.dart';
 
 import '../models/lead.dart';
@@ -75,7 +77,7 @@ class SiteScanner {
     final hasScheme = site.startsWith('http://') || site.startsWith('https://');
     final bases = hasScheme ? [site] : ['https://$site', 'http://$site'];
     final host = _hostOf(site);
-    if (_isPrivateHost(host)) {
+    if (isPrivateHost(host)) {
       // A redirect chain or a bad scrape can point at localhost / the LAN.
       // Fetching it wastes 12s per place and can hit the router's admin page.
       lead.fetchStatus = 'error';
@@ -85,18 +87,9 @@ class SiteScanner {
 
     String? working;
     for (final b in bases) {
-      if (!_isSafeUrl(b)) continue;
       try {
-        final resp = await _dio.get(
-          b,
-          options: Options(
-            followRedirects: true,
-            maxRedirects: 4,
-            validateStatus: (s) => s != null && s < 400,
-          ),
-        );
-        final html = resp.data.toString();
-        if (html.length < 300) continue;
+        final html = await _fetch(b);
+        if (html == null || html.length < 300) continue;
         working = b;
         _collect(html, lead, emails, withSocials: withSocials);
         break;
@@ -110,18 +103,9 @@ class SiteScanner {
 
     if (emails.length < 2) {
       for (final p in const ['/contact', '/contact-us', '/about', '/about-us']) {
-        if (!_isSafeUrl('$working$p')) continue;
         try {
-          final resp = await _dio.get(
-            '$working$p',
-            options: Options(
-              followRedirects: true,
-              maxRedirects: 4,
-              validateStatus: (s) => s != null && s < 400,
-            ),
-          );
-          final html = resp.data.toString();
-          if (html.length >= 300) {
+          final html = await _fetch('$working$p');
+          if (html != null && html.length >= 300) {
             _collect(html, lead, emails, withSocials: withSocials);
           }
           if (emails.length >= 2) break;
@@ -248,41 +232,99 @@ class SiteScanner {
     return s;
   }
 
-  /// Blocks localhost, private ranges and link-local addresses (SSRF guard).
-  /// A company site that redirects to `192.168.1.1` would otherwise hang for
-  /// 12 seconds per lead.
-  bool _isPrivateHost(String host) {
-    if (host.isEmpty) return true;
-    final h = host.toLowerCase();
-    if (h == 'localhost' || h == '127.0.0.1' || h.endsWith('.localhost')) {
+  /// Plain host-name / IP-literal check (no DNS).
+  static bool isPrivateHost(String host) {
+    final h = host.toLowerCase().replaceAll('[', '').replaceAll(']', '');
+    if (h.isEmpty) return true;
+    if (h == 'localhost' || h.endsWith('.localhost') || h.endsWith('.local')) {
       return true;
     }
-    if (h == '0.0.0.0' || h == '[::1]' || h == '::1') return true;
-    final parts = h.split('.');
-    if (parts.length == 4) {
-      final n = parts.map(int.tryParse).toList();
-      if (n.every((e) => e != null)) {
-        final a = n[0]!, b = n[1]!;
-        if (a == 10) return true;
-        if (a == 127) return true;
-        if (a == 192 && b == 168) return true;
-        if (a == 172 && b >= 16 && b <= 31) return true;
-        if (a == 169 && b == 254) return true;
-        if (a == 0) return true;
-        if (a >= 224) return true;
-      }
+    if (h.endsWith('.internal') || h.endsWith('.lan') || h.endsWith('.home')) {
+      return true;
+    }
+    final v4 = RegExp(r'^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$').firstMatch(h);
+    if (v4 != null) {
+      return _privateV4([for (var i = 1; i <= 4; i++) int.parse(v4.group(i)!)]);
+    }
+    if (h.contains(':')) {
+      return h == '::1' ||
+          h == '::' ||
+          h.startsWith('fe80') ||
+          h.startsWith('fc') ||
+          h.startsWith('fd') ||
+          h.startsWith('::ffff:');
     }
     return false;
   }
 
-  bool _isSafeUrl(String url) {
+  static bool _privateV4(List<int> b) {
+    final a = b[0];
+    final c = b[1];
+    if (a == 10 || a == 127 || a == 0) return true;
+    if (a == 169 && c == 254) return true;
+    if (a == 172 && c >= 16 && c <= 31) return true;
+    if (a == 192 && c == 168) return true;
+    if (a == 100 && c >= 64 && c <= 127) return true;
+    if (a >= 224) return true;
+    return false;
+  }
+
+  static bool _privateAddress(InternetAddress a) {
+    if (a.isLoopback || a.isLinkLocal || a.isMulticast) return true;
+    final raw = a.rawAddress;
+    if (a.type == InternetAddressType.IPv4 && raw.length == 4) {
+      return _privateV4(raw);
+    }
+    if (a.type == InternetAddressType.IPv6 && raw.length == 16) {
+      return (raw[0] & 0xfe) == 0xfc; // unique local fc00::/7
+    }
+    return false;
+  }
+
+  /// http(s) only, and neither the host name nor what it resolves to may be a
+  /// private / local address.
+  Future<bool> _isSafeUrl(String url) async {
+    Uri u;
     try {
-      final u = Uri.parse(url);
-      if (u.scheme != 'http' && u.scheme != 'https') return false;
-      return !_isPrivateHost(u.host);
+      u = Uri.parse(url);
     } catch (_) {
       return false;
     }
+    if (u.scheme != 'http' && u.scheme != 'https') return false;
+    if (isPrivateHost(u.host)) return false;
+    try {
+      final addrs =
+          await InternetAddress.lookup(u.host).timeout(const Duration(seconds: 4));
+      for (final a in addrs) {
+        if (_privateAddress(a)) return false;
+      }
+    } catch (_) {}
+    return true;
+  }
+
+  /// GET that follows redirects by hand so EVERY hop is checked.
+  Future<String?> _fetch(String url) async {
+    var current = url;
+    for (var hop = 0; hop <= 4; hop++) {
+      if (!await _isSafeUrl(current)) return null;
+      final resp = await _dio.get<String>(
+        current,
+        options: Options(
+          followRedirects: false,
+          responseType: ResponseType.plain,
+          validateStatus: (s) => s != null && s < 400,
+        ),
+      );
+      final code = resp.statusCode ?? 0;
+      if (code >= 300 && code < 400) {
+        final loc = resp.headers.value('location');
+        if (loc == null || loc.isEmpty) return null;
+        current = Uri.parse(current).resolve(loc).toString();
+        continue;
+      }
+      return resp.data ?? '';
+    }
+    return null;
   }
 
   /// Best 3 emails: mailto links and same-domain addresses first.

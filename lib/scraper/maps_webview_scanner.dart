@@ -75,49 +75,48 @@ class MapsBrowser {
       r'''function gmFeed(){var x=document.querySelector('div[role="feed"]');if(x)return x;var a=document.querySelector('a[href*="/maps/place/"]');var e=a;while(e&&e!==document.body){var cs=getComputedStyle(e);if((cs.overflowY==='auto'||cs.overflowY==='scroll')&&e.scrollHeight>e.clientHeight+20)return e;e=e.parentElement;}return null;}''';
 
   /// Hybrid place-details reader. Every field tries the desktop markup first
-  /// and then the mobile markup, so the same script works on both layouts
-  /// (mobile drops data-item-id on some fields and uses different jsactions).
+  /// and then the mobile markup (English and Arabic labels), so the same
+  /// script works on both layouts and in either language. There are no
+  /// "first external link" or page-text guesses: a missing field stays empty
+  /// instead of being filled with a wrong value.
   static const String _detailJs = r'''
 (function(){
   var o={web:"",phone:"",addr:"",rating:"",reviews:"",cat:"",name:""};
+  function nd(s){
+    return (s||"")
+      .replace(/[\u0660-\u0669]/g,function(c){return String(c.charCodeAt(0)-1632);})
+      .replace(/[\u06F0-\u06F9]/g,function(c){return String(c.charCodeAt(0)-1776);})
+      .replace(/\u066B/g,".").replace(/\u066C/g,",");
+  }
   function txt(el){return el?((el.innerText||el.textContent||"")+"").trim():"";}
   function attr(el,a){return el?(el.getAttribute(a)||""):"";}
   try{
-    // ---- website (desktop: authority link, mobile: jsaction pane.website)
     var w=document.querySelector('a[data-item-id="authority"]')
        || document.querySelector('a[jsaction*="pane.website"]')
-       || document.querySelector('a[aria-label^="Website:"]');
+       || document.querySelector('a[aria-label^="Website:"]')
+       || document.querySelector('a[aria-label^="الموقع الإلكتروني"]');
     if(w && (w.href||"").indexOf("http")===0) o.web=w.href;
-    if(!o.web){
-      var all=document.querySelectorAll('a[href^="http"]');
-      for(var i=0;i<all.length;i++){
-        var h=all[i].href||"";
-        if(h.indexOf("google.")>=0||h.indexOf("gstatic.")>=0||
-           h.indexOf("googleusercontent.")>=0||h.indexOf("ggpht.")>=0||
-           h.indexOf("schema.org")>=0||h.indexOf("maps/place")>=0) continue;
-        if((all[i].getAttribute("data-item-id")||"")==="authority"){o.web=h;break;}
-        if(!o.web && txt(all[i]).length>2) o.web=h;
-      }
-    }
-    // ---- phone
-    var p=document.querySelector('[data-item-id^="phone"]')
-       || document.querySelector('button[data-item-id^="phone"]')
-       || document.querySelector('a[data-item-id^="phone"]');
+    var p=document.querySelector('[data-item-id^="phone"]');
     if(p) o.phone=attr(p,"aria-label")||txt(p);
-    if(!o.phone){var t=document.querySelector('a[href^="tel:"]');
-      if(t) o.phone=(t.getAttribute("href")||"").replace("tel:","");}
-    if(!o.phone){var q=document.querySelector('[aria-label^="Phone:"]');
-      if(q) o.phone=attr(q,"aria-label");}
-    // ---- address
-    var a=document.querySelector('[data-item-id="address"]')
-       || document.querySelector('button[data-item-id="address"]');
+    if(!o.phone){
+      var t=document.querySelector('a[href^="tel:"]');
+      if(t) o.phone=(t.getAttribute("href")||"").replace("tel:","");
+    }
+    if(!o.phone){
+      var q=document.querySelector('[aria-label^="Phone:"]')
+         || document.querySelector('[aria-label^="الهاتف"]');
+      if(q) o.phone=attr(q,"aria-label");
+    }
+    o.phone=nd(o.phone);
+    var a=document.querySelector('[data-item-id="address"]');
     if(a) o.addr=attr(a,"aria-label")||txt(a);
-    if(!o.addr){var b=document.querySelector('[aria-label^="Address:"]');
-      if(b) o.addr=attr(b,"aria-label");}
-    // ---- name
+    if(!o.addr){
+      var b=document.querySelector('[aria-label^="Address:"]')
+         || document.querySelector('[aria-label^="العنوان"]');
+      if(b) o.addr=attr(b,"aria-label");
+    }
     var h1=document.querySelector('h1');
     if(h1) o.name=txt(h1);
-    // ---- category (desktop button, mobile rating-category jsaction)
     var c=document.querySelector('button[jsaction*="pane.rating.category"]')
        || document.querySelector('button[jsaction*="category"]')
        || document.querySelector('[jsaction*="pane.rating.category"]');
@@ -129,23 +128,14 @@ class MapsBrowser {
         if(j.indexOf("category")>=0){o.cat=txt(b2[i]);break;}
       }
     }
-    // ---- rating & reviews (label may sit on a parent role=img)
     var els=document.querySelectorAll('[aria-label]');
     var n=els.length>3000?3000:els.length;
-    for(var i=0;i<n;i++){
-      var l=attr(els[i],"aria-label");
+    for(var k=0;k<n;k++){
+      var l=nd(attr(els[k],"aria-label"));
       if(!l) continue;
       if(!o.rating && /^[0-5][.,][0-9]\s*(stars?|نجوم|نجمة)/i.test(l)) o.rating=l;
-      if(!o.reviews && /^[0-9][0-9,.\s]*\s*(reviews?|مراجعة|تقييمات)/i.test(l)) o.reviews=l;
+      if(!o.reviews && /^[0-9][0-9,.\s]*\s*(reviews?|مراجعة|مراجعات|تقييمات|تقييم)/i.test(l)) o.reviews=l;
       if(o.rating && o.reviews) break;
-    }
-    if(!o.rating){
-      var m=(document.body.innerText||"").match(/([0-5][.,][0-9])\s*(?:\n|$)/);
-      if(m) o.rating=m[1];
-    }
-    if(!o.reviews){
-      var m2=(document.body.innerText||"").match(/\(([0-9][0-9,.\s]{0,9})\)/);
-      if(m2) o.reviews=m2[1];
     }
   }catch(e){}
   return JSON.stringify(o);
@@ -373,7 +363,7 @@ class MapsBrowser {
               "String(document.querySelectorAll('a[href*=\"/maps/place/\"]').length)")) ??
           0;
       final end = await _js(
-          "(function(){$_feedFn var f=gmFeed();var t=(f||document.body).innerText||'';return (t.indexOf(\"You've reached the end\")>=0||t.indexOf('وصلت إلى النهاية')>=0)?'1':'0';})()");
+          "(function(){$_feedFn var f=gmFeed();var t=(f||document.body).innerText||'';return (t.indexOf(\"You've reached the end\")>=0||t.indexOf('نهاية القائمة')>=0||t.indexOf('وصلت إلى النهاية')>=0)?'1':'0';})()");
       if (end == '1') break;
       if (cnt == last) {
         stable++;
@@ -424,7 +414,7 @@ class MapsBrowser {
     // use different containers, so accept any of them).
     for (var i = 0; i < 6; i++) {
       final r = await _js(
-          "document.querySelector('[data-item-id],a[href^=\"tel:\"],[aria-label^=\"Phone:\"],[aria-label^=\"Address:\"],[jsaction*=\"pane.website\"]')?'1':'0'");
+          "document.querySelector('[data-item-id],a[href^=\"tel:\"],[aria-label^=\"Phone:\"],[aria-label^=\"Address:\"],[aria-label^=\"الهاتف\"],[aria-label^=\"العنوان\"],[jsaction*=\"pane.website\"]')?'1':'0'");
       if (r == '1') break;
       await Future.delayed(const Duration(milliseconds: 700));
     }

@@ -9,6 +9,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 
 import '../core/task_handler.dart';
+import '../core/text_utils.dart';
 import '../models/lead.dart';
 import '../scraper/maps_client.dart';
 import '../scraper/maps_webview_scanner.dart';
@@ -37,9 +38,10 @@ class ScrapeSettings {
   /// WebView and the IP decide, which is the safest fingerprint.
   String language = '';
 
-  /// Switches to the desktop layout once when the mobile layout shows no
-  /// result list, instead of asking the user to do it from settings.
-  bool autoFallback = true;
+  /// Adds an invisible right-to-left mark before phone numbers in the CSV so
+  /// Excel/Sheets keep the "+" and leading zeros. Turn it off when the numbers
+  /// are fed to another tool.
+  bool csvPhoneMark = true;
 
   Future<void> load() async {
     try {
@@ -55,7 +57,7 @@ class ScrapeSettings {
       desktopBrowser = p.getBool('desktopBrowser') ?? desktopBrowser;
       debugMode = p.getBool('debugMode') ?? debugMode;
       language = p.getString('language') ?? language;
-      autoFallback = p.getBool('autoFallback') ?? autoFallback;
+      csvPhoneMark = p.getBool('csvPhoneMark') ?? csvPhoneMark;
       if (delayMaxMs < delayMinMs) delayMaxMs = delayMinMs;
     } catch (_) {}
   }
@@ -74,7 +76,7 @@ class ScrapeSettings {
       await p.setBool('desktopBrowser', desktopBrowser);
       await p.setBool('debugMode', debugMode);
       await p.setString('language', language);
-      await p.setBool('autoFallback', autoFallback);
+      await p.setBool('csvPhoneMark', csvPhoneMark);
     } catch (_) {}
   }
 }
@@ -110,9 +112,7 @@ class ScraperState extends ChangeNotifier {
   Future<void> _saveChain = Future.value();
   DateTime _lastSaveAt = DateTime.fromMillisecondsSinceEpoch(0);
 
-  /// Set when the mobile layout showed no result list and we switched to the
-  /// desktop layout for the rest of this job.
-  bool _desktopSwitched = false;
+  /// Consecutive search areas that showed no result list even after a retry.
   int _noFeedStrikes = 0;
 
   int get cacheSize => _cache.length;
@@ -207,9 +207,8 @@ class ScraperState extends ChangeNotifier {
 
     final maps = MapsClient();
     final scanner = SiteScanner();
-    _desktopSwitched = false;
     _noFeedStrikes = 0;
-    var browser = MapsBrowser(desktop: settings.desktopBrowser);
+    final browser = MapsBrowser(desktop: settings.desktopBrowser);
     final siteBrowser = MapsBrowser(desktop: false);
 
     try {
@@ -325,7 +324,6 @@ class ScraperState extends ChangeNotifier {
 
     final searchQuery = jobCity.isEmpty ? jobQuery : '$jobQuery in $jobCity';
     final seen = <String>{for (final l in leads) l.placeId};
-    var active = browser;
 
     for (var p = startPoint; p < points.length; p++) {
       if (cancelled || _halted) break;
@@ -336,33 +334,21 @@ class ScraperState extends ChangeNotifier {
       final pt = points[p];
       final url = MapsClient.buildSearchUrl(searchQuery,
           lat: pt?[0], lng: pt?[1], hl: settings.language);
-      var page = await _searchWithRetry(active, url);
+      var page = await _searchWithRetry(browser, url);
       if (page == null) break;
 
-      // Mobile layout sometimes has no result list at all. Instead of telling
-      // the user to change a setting, switch once to the desktop layout on a
-      // fresh session and retry this same area.
-      if (page.status == 'no-feed' && !active.desktop && settings.autoFallback) {
-        _noFeedStrikes++;
+      // The result list sometimes does not render (slow page, layout change).
+      // Wait a little and try the same area once more on the SAME browser
+      // session. We never switch to a desktop fingerprint on a phone.
+      if (page.status == 'no-feed') {
         if (settings.debugMode) {
-          _debug('no-feed (محاولة $_noFeedStrikes) — التحويل لوضع سطح المكتب\n');
+          _debug('no-feed — إعادة المحاولة مرة واحدة بعد انتظار\n');
         }
-        status = 'ما ظهرت القائمة — إعادة المحاولة بوضع سطح المكتب...';
-        _notify();
-        final switched = MapsBrowser(desktop: true);
-        final ok = await switched.restart();
-        if (ok) {
-          await active.dispose();
-          active = switched;
-          browser = switched;
-          _desktopSwitched = true;
-          // A new session means a new fingerprint; pace it like a new visit.
-          if (!await _sleep(Duration(seconds: 8 + _rng.nextInt(10)))) break;
-          page = await _searchWithRetry(active, url);
-          if (page == null) break;
-        } else {
-          await switched.dispose();
-        }
+        final waited = await _sleep(Duration(seconds: 20 + _rng.nextInt(11)),
+            label: 'ما ظهرت قائمة النتائج — إعادة المحاولة بعد');
+        if (!waited) break;
+        page = await _searchWithRetry(browser, url);
+        if (page == null) break;
       }
 
       lastPageType = page.status;
@@ -370,12 +356,20 @@ class ScraperState extends ChangeNotifier {
           settings.debugMode &&
           _probesLeft > 0) {
         _probesLeft--;
-        _debug('probe(search): ${await active.probe()}\n');
+        _debug('probe(search): ${await browser.probe()}\n');
       }
       if (page.status == 'no-feed') {
-        lastError = _desktopSwitched
-            ? 'ما ظهرت قائمة النتائج حتى بوضع سطح المكتب — جرّب صياغة بحث مختلفة أو مدينة قريبة'
-            : 'ما ظهرت قائمة النتائج — لو تكرر، جرّب وضع سطح المكتب من الإعدادات (متقدم)';
+        _noFeedStrikes++;
+        // One empty area can be normal (sea, desert). Stop when nothing was
+        // found yet, or when it happens twice in a row.
+        if (leads.isEmpty || _noFeedStrikes >= 2) {
+          lastError = settings.desktopBrowser
+              ? 'ما ظهرت قائمة النتائج (وضع سطح المكتب) — ابعت تقرير التشخيص من الإعدادات > متقدم'
+              : 'ما ظهرت قائمة النتائج على الجوال بعد محاولتين — ابعت تقرير التشخيص (الإعدادات > متقدم) لتعديل القراءة';
+          status = 'توقف: ما ظهرت قائمة النتائج';
+          _halted = true;
+          break;
+        }
       }
       if (page.status == 'consent') {
         lastError =
@@ -390,7 +384,7 @@ class ScraperState extends ChangeNotifier {
 
       var found = maps.parseLinks(page.linksJson);
       if (found.isEmpty && page.status != 'load-error') {
-        found = maps.parseHtmlLinks(await active.currentHtml());
+        found = maps.parseHtmlLinks(await browser.currentHtml());
       }
       if (settings.debugMode) {
         _debug(
@@ -500,19 +494,57 @@ class ScraperState extends ChangeNotifier {
   }
 
   void _applyDetails(Lead l, PlaceDetails d) {
-    if (d.phone.isNotEmpty) l.phone = _cleanPhone(d.phone);
-    if (d.web.isNotEmpty) l.website = _cleanWeb(d.web);
-    if (d.addr.isNotEmpty) l.address = _cleanAddr(d.addr);
-    // The details page is authoritative: a place without a rating (new place)
-    // must not keep a rating that was read from a neighbouring card.
-    final r = RegExp(r'([0-5][.,]\d)').firstMatch(d.rating);
-    l.rating = r == null ? '' : r.group(1)!.replaceAll(',', '.');
-    final rv = RegExp(r'[\d,.]+').firstMatch(d.reviews);
-    l.reviewCount =
-        rv == null ? '' : rv.group(0)!.replaceAll(RegExp(r'[,.]'), '');
-    if (l.category.isEmpty && d.category.isNotEmpty) {
+    final phone = _cleanPhone(d.phone);
+    if (phone.isNotEmpty) l.phone = phone;
+    if (d.web.isNotEmpty && !_applySocialWebsite(l, d.web)) {
+      final web = _cleanWeb(d.web);
+      if (web.isNotEmpty) l.website = web;
+    }
+    final addr = _cleanAddr(d.addr);
+    if (addr.isNotEmpty) l.address = addr;
+    final r = RegExp(r'([0-5][.,]\d)').firstMatch(normalizeDigits(d.rating));
+    if (r != null) l.rating = r.group(1)!.replaceAll(',', '.');
+    final rv = RegExp(r'\d[\d,.\s]*').firstMatch(normalizeDigits(d.reviews));
+    if (rv != null) {
+      final digits = rv.group(0)!.replaceAll(RegExp(r'[^\d]'), '');
+      if (digits.isNotEmpty) l.reviewCount = digits;
+    }
+    if (l.category.isEmpty && d.category.trim().isNotEmpty) {
       l.category = d.category.trim();
     }
+  }
+
+  /// A "website" that is really a Facebook / Instagram / ... page goes to the
+  /// matching social column and is not scanned as a website (scanning the
+  /// home page of facebook.com would only collect junk).
+  bool _applySocialWebsite(Lead l, String raw) {
+    final m = classifySocialUrl(raw);
+    if (m == null) return false;
+    if (m.url.isNotEmpty) {
+      switch (m.field) {
+        case 'facebook':
+          if (l.facebook.isEmpty) l.facebook = m.url;
+          break;
+        case 'instagram':
+          if (l.instagram.isEmpty) l.instagram = m.url;
+          break;
+        case 'tiktok':
+          if (l.tiktok.isEmpty) l.tiktok = m.url;
+          break;
+        case 'linkedin':
+          if (l.linkedin.isEmpty) l.linkedin = m.url;
+          break;
+        case 'youtube':
+          if (l.youtube.isEmpty) l.youtube = m.url;
+          break;
+        case 'x':
+          if (l.x.isEmpty) l.x = m.url;
+          break;
+      }
+    }
+    l.website = '';
+    l.fetchStatus = 'social_only';
+    return true;
   }
 
   // -------------------------------------------------------------- phase 3 ----
@@ -836,21 +868,11 @@ class ScraperState extends ChangeNotifier {
   /// block covers its icon font, and the symbol/pictograph blocks cover real
   /// emoji, so both are removed before the number is kept.
   String _cleanPhone(String s) {
-    var v = s
-        .replaceAll(RegExp(r'[\uE000-\uF8FF]'), '')
-        .replaceAll(RegExp(r'[\u2190-\u21FF\u2300-\u23FF]'), '')
-        .replaceAll(RegExp(r'[\u2460-\u24FF\u25A0-\u27BF]'), '')
-        .replaceAll(RegExp(r'[\u2B00-\u2BFF\uFE0F\u200D]'), '')
-        .replaceAll(RegExp(r'[\u{1F000}-\u{1FAFF}]', unicode: true), '')
-        .trim();
-    if (v.toLowerCase().startsWith('phone:')) v = v.substring(6).trim();
-    // Keep digits, spaces and the leading + only.
-    v = v.replaceAll(RegExp(r'[^\d+ ()-]'), '').trim();
-    return v;
+    var v = normalizeDigits(s).replaceAll(RegExp(r'[\uE000-\uF8FF]'), '').trim();
+    v = stripLabel(v);
+    return v.replaceAll(RegExp(r'[^\d+ ()-]'), '').trim();
   }
 
-  /// Stores the website as a full `https://host` URL so it is clickable in
-  /// the CSV (Excel/Sheets) and directly usable by the site scanner.
   String _cleanWeb(String s) {
     var v = s.trim();
     var scheme = 'https://';
@@ -866,9 +888,8 @@ class ScraperState extends ChangeNotifier {
   }
 
   String _cleanAddr(String s) {
-    var v = s.replaceAll(RegExp(r'[\uE000-\uF8FF]'), '').trim();
-    if (v.toLowerCase().startsWith('address:')) v = v.substring(8).trim();
-    return v;
+    final v = s.replaceAll(RegExp(r'[\uE000-\uF8FF]'), '').trim();
+    return stripLabel(v);
   }
 
   List<Lead> filter(String q) {

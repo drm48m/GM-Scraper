@@ -66,6 +66,9 @@ jobs:
           # Legacy storage only for Android 9 and below; scoped storage above.
           sed -i 's#<uses-permission android:name="android.permission.INTERNET"/>#<uses-permission android:name="android.permission.INTERNET"/>\n    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28"/>\n    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32"/>#' "$M"
           sed -i 's#<uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32"/>#<uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32"/>\n    <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>\n    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC"/>\n    <uses-permission android:name="android.permission.WAKE_LOCK"/>\n    <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>#' "$M"
+          # The battery-optimisation button (permission screen) needs this permission.
+          sed -i 's#<uses-permission android:name="android.permission.INTERNET"/>#<uses-permission android:name="android.permission.INTERNET"/>\n    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS"/>#' "$M"
+          grep -q "REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" "$M" || { echo "ERROR: battery permission is missing from the manifest"; exit 1; }
           # MANAGE_EXTERNAL_STORAGE is deliberately NOT added.
           echo "MANAGE_EXTERNAL_STORAGE occurrences (must be 0):"
           grep -c "MANAGE_EXTERNAL_STORAGE" "$M" || true
@@ -74,8 +77,12 @@ jobs:
       - name: Install dependencies
         run: flutter pub get
 
-      - name: Analyze
-        run: flutter analyze --no-fatal-infos || true
+      - name: Analyze (errors fail the build; infos and warnings do not)
+        run: flutter analyze --no-fatal-infos --no-fatal-warnings
+
+      - name: Unit tests (reported in the log, never block the APK)
+        continue-on-error: true
+        run: flutter test
 
       - name: Patch plugin ProGuard file (Gradle 9 compatibility)
         run: |
@@ -113,10 +120,11 @@ jobs:
           body: |
             GM Scraper v${{ steps.ver.outputs.v }}
 
-            - Mobile-first fingerprint: the hidden browser now reports the phone's real User-Agent (a Windows UA inside an Android WebView was the main bot signal).
-            - Hybrid selectors: one detail reader handles both the desktop and the mobile Maps layout (website, phone, address, category, rating).
-            - Search URLs no longer force `hl=en&gl=us`; the consent screen is handled in several languages.
-            - CSV is written through MediaStore into `Download/GM-Scraper` on Android 10+ — no more `MANAGE_EXTERNAL_STORAGE`, so Play Store submission is safe.
-            - Phone numbers use a right-to-left mark instead of `="..."`, so Excel, Sheets and LibreOffice all show them correctly.
-            - Retry loops are bounded, halts always show a message, and `no-feed` switches to the desktop layout automatically.
-            - Website scanning blocks localhost / LAN addresses (SSRF guard) and limits redirects.
+            - Mobile fingerprint by default (the phone's real User-Agent). There is no automatic switch to a desktop fingerprint: if the result list does not show, the app waits, retries once on the same session, then stops with a diagnostics report.
+            - The reader understands Arabic pages: Arabic digits are normalised and Arabic labels are stripped.
+            - A place whose "website" is a Facebook / Instagram / ... page goes to the social columns instead of being scanned.
+            - Website scanning follows redirects by hand and blocks private / LAN targets, including what a host name resolves to.
+            - The battery-optimisation permission is now declared in the manifest (the build fails if it is missing).
+            - Rating, reviews and website are no longer guessed from page text: a missing field stays empty.
+            - CSV phone mark can be turned off in Advanced settings.
+            - Analyze now fails the build on errors; unit tests run and are reported.

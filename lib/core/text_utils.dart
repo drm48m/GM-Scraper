@@ -1,0 +1,106 @@
+/// Arabic-Indic (٠-٩) and Persian (۰-۹) digits become ASCII digits, and the
+/// Arabic decimal / thousands separators become "." and ",". Google shows the
+/// page in the device language, so numbers may arrive in either form.
+String normalizeDigits(String s) {
+  final b = StringBuffer();
+  for (final r in s.runes) {
+    if (r >= 0x0660 && r <= 0x0669) {
+      b.writeCharCode(0x30 + r - 0x0660);
+    } else if (r >= 0x06F0 && r <= 0x06F9) {
+      b.writeCharCode(0x30 + r - 0x06F0);
+    } else if (r == 0x066B) {
+      b.write('.');
+    } else if (r == 0x066C) {
+      b.write(',');
+    } else {
+      b.writeCharCode(r);
+    }
+  }
+  return b.toString();
+}
+
+const List<String> _knownLabels = [
+  'address',
+  'phone',
+  'website',
+  'العنوان',
+  'الهاتف',
+  'رقم الهاتف',
+  'الموقع الإلكتروني',
+  'موقع الويب',
+  'الموقع',
+];
+
+/// Removes a leading known label such as "Address:" or "العنوان:".
+/// Only known labels are removed, so an address like "Gaza: Al-Rimal" is kept.
+String stripLabel(String s) {
+  final t = s.trim();
+  final i = t.indexOf(':');
+  if (i <= 0) return t;
+  final head = t.substring(0, i).trim().toLowerCase();
+  if (_knownLabels.contains(head)) return t.substring(i + 1).trim();
+  return t;
+}
+
+class SocialMatch {
+  /// facebook | instagram | tiktok | linkedin | youtube | x | skip
+  final String field;
+
+  /// Clean profile URL, or '' when the link has no profile path.
+  final String url;
+  const SocialMatch(this.field, this.url);
+}
+
+const Map<String, String> _socialHosts = {
+  'facebook.com': 'facebook',
+  'fb.com': 'facebook',
+  'fb.me': 'facebook',
+  'instagram.com': 'instagram',
+  'tiktok.com': 'tiktok',
+  'linkedin.com': 'linkedin',
+  'youtube.com': 'youtube',
+  'youtu.be': 'youtube',
+  'x.com': 'x',
+  'twitter.com': 'x',
+  'wa.me': 'skip',
+  'whatsapp.com': 'skip',
+  't.me': 'skip',
+};
+
+/// A place's "website" is often just its Facebook / Instagram page.
+/// Returns null for a normal website.
+SocialMatch? classifySocialUrl(String raw) {
+  var s = raw.trim();
+  if (s.isEmpty) return null;
+  if (!s.startsWith('http')) s = 'https://$s';
+  Uri u;
+  try {
+    u = Uri.parse(s);
+  } catch (_) {
+    return null;
+  }
+  final host = u.host.toLowerCase();
+  if (host.isEmpty) return null;
+  String? key;
+  for (final k in _socialHosts.keys) {
+    if (host == k || host.endsWith('.$k')) {
+      key = k;
+      break;
+    }
+  }
+  if (key == null) return null;
+  final field = _socialHosts[key]!;
+  if (field == 'skip') return const SocialMatch('skip', '');
+  var path = u.path;
+  while (path.endsWith('/')) {
+    path = path.substring(0, path.length - 1);
+  }
+  if (path.isEmpty) return SocialMatch(field, '');
+  var url = 'https://$key$path';
+  if (field == 'facebook' && path.toLowerCase().endsWith('profile.php')) {
+    final id = u.queryParameters['id'];
+    if (id == null || id.isEmpty) return SocialMatch(field, '');
+    url = '$url?id=$id';
+  }
+  return SocialMatch(field, url);
+}

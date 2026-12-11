@@ -19,7 +19,7 @@ class CsvExporter {
       path.startsWith('content://') ||
       path.startsWith('/storage/emulated/0/Download');
 
-  static String build(List<Lead> leads) {
+  static String build(List<Lead> leads, {bool phoneMark = true}) {
     final buf = StringBuffer();
     buf.writeln(Lead.csvHeaders.map(_quote).join(','));
     final phoneIdx = Lead.csvHeaders.indexOf('phone');
@@ -27,7 +27,9 @@ class CsvExporter {
       final row = l.toCsvRow();
       final cells = <String>[];
       for (var i = 0; i < row.length; i++) {
-        cells.add(i == phoneIdx ? _phoneCell(row[i]) : _quote(_safe(row[i])));
+        cells.add(i == phoneIdx
+            ? _phoneCell(row[i], phoneMark)
+            : _quote(_safe(row[i])));
       }
       buf.writeln(cells.join(','));
     }
@@ -52,16 +54,31 @@ class CsvExporter {
   /// LibreOffice show that literally. The right-to-left mark (U+200F) makes
   /// every spreadsheet treat the cell as plain text while the digits stay
   /// readable, so we use it instead of a formula.
-  static String _phoneCell(String v) {
+  static String _phoneCell(String v, bool phoneMark) {
     final p = v.replaceAll('"', '').trim();
     if (p.isEmpty) return '""';
-    return _quote('\u200F$p');
+    // The mark (U+200F) makes Excel/Sheets treat the value as text, so the
+    // leading "+" / "0" survive. It is invisible but part of the value.
+    return _quote(phoneMark ? '\u200F$p' : p);
+  }
+
+  /// Writes the CSV to the app cache only, for the share sheet. `save()` can
+  /// return a `content://` URI (MediaStore) which the share sheet cannot open
+  /// as a file, and sharing should not drop another copy into Downloads.
+  static Future<String> saveForShare(List<Lead> leads,
+      {bool phoneMark = true}) async {
+    final csv = '\uFEFF${build(leads, phoneMark: phoneMark)}';
+    final dir = await getTemporaryDirectory();
+    final f = File(
+        '${dir.path}/leads_${DateTime.now().millisecondsSinceEpoch}.csv');
+    await f.writeAsString(csv, flush: true);
+    return f.path;
   }
 
   /// Saves the CSV and returns the location (a `content://` URI on Android
   /// 10+, a file path on older devices).
-  static Future<String> save(List<Lead> leads) async {
-    final csv = '\uFEFF${build(leads)}';
+  static Future<String> save(List<Lead> leads, {bool phoneMark = true}) async {
+    final csv = '\uFEFF${build(leads, phoneMark: phoneMark)}';
     final name = 'leads_${DateTime.now().millisecondsSinceEpoch}.csv';
 
     if (Platform.isAndroid) {

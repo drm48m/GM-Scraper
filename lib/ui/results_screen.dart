@@ -53,7 +53,8 @@ class _ResultsScreenState extends State<ResultsScreen> {
   Future<void> _save(ScraperState state) async {
     if (state.leads.isEmpty) return;
     try {
-      final path = await CsvExporter.save(state.leads);
+      final path = await CsvExporter.save(state.leads,
+          phoneMark: state.settings.csvPhoneMark);
       if (CsvExporter.isPublicPath(path)) {
         _snack('انحفظ في مجلد Downloads/GM-Scraper — افتح مدير الملفات > التنزيلات');
       } else {
@@ -67,7 +68,8 @@ class _ResultsScreenState extends State<ResultsScreen> {
   Future<void> _share(ScraperState state) async {
     if (state.leads.isEmpty) return;
     try {
-      final path = await CsvExporter.save(state.leads);
+      final path = await CsvExporter.saveForShare(state.leads,
+          phoneMark: state.settings.csvPhoneMark);
       await Share.shareXFiles([XFile(path)], text: 'نتائج GM Scraper');
     } catch (e) {
       _snack('تعذرت المشاركة: $e');
