@@ -153,6 +153,53 @@ class SettingsScreen extends StatelessWidget {
                 },
               ),
               SwitchListTile(
+                title: const Text('محاولة أخيرة بتخطيط سطح المكتب'),
+                subtitle: const Text(
+                    'لو ما ظهرت قائمة النتائج بالجوال: يعيد نفس المنطقة بنفس الجلسة وبنفس بصمة الجهاز، بس بتخطيط سطح المكتب'),
+                value: s.desktopFallback,
+                onChanged: (v) {
+                  s.desktopFallback = v;
+                  changed();
+                  persist();
+                },
+              ),
+              ListTile(
+                title: const Text('لما ما تظهر قائمة النتائج'),
+                subtitle: const Text(
+                    'الإجراء بعد كل محاولات نفس المنطقة: إعادة المحاولة مرة/مرتين، أو تخطّي المنطقة والاستمرار، أو التوقف'),
+                trailing: DropdownButton<String>(
+                  value: s.noFeedAction,
+                  items: const [
+                    DropdownMenuItem(value: 'once', child: Text('محاولة إضافية')),
+                    DropdownMenuItem(value: 'twice', child: Text('محاولتان')),
+                    DropdownMenuItem(value: 'skip', child: Text('تخطّي المنطقة')),
+                    DropdownMenuItem(value: 'stop', child: Text('توقف')),
+                  ],
+                  onChanged: (v) {
+                    s.noFeedAction = v ?? 'twice';
+                    changed();
+                    persist();
+                  },
+                ),
+              ),
+              ListTile(
+                title: const Text('ترتيب مناطق النطاق'),
+                subtitle: const Text(
+                    'متسلسل: منطقة جنب منطقة (أهدأ وأشبه بسلوك شخص حقيقي)'),
+                trailing: DropdownButton<String>(
+                  value: s.gridOrder,
+                  items: const [
+                    DropdownMenuItem(value: 'snake', child: Text('متسلسل')),
+                    DropdownMenuItem(value: 'random', child: Text('عشوائي')),
+                  ],
+                  onChanged: (v) {
+                    s.gridOrder = v ?? 'snake';
+                    changed();
+                    persist();
+                  },
+                ),
+              ),
+              SwitchListTile(
                 title: const Text('علامة حماية الهاتف لإكسيل'),
                 subtitle: const Text(
                     'فعّلها لو بتفتح الملف بإكسيل (بتحافظ على + والصفر). اطفيها لو بتنقل الأرقام لتطبيق أو أداة ثانية'),
@@ -248,6 +295,8 @@ class SettingsScreen extends StatelessWidget {
         'آخر خطأ: ${state.lastError ?? '-'}\n'
         'الحالة: ${state.status}\n'
         'النتائج: ${state.leads.length}\n'
+        'وضع المتصفح: ${state.settings.desktopBrowser ? 'سطح المكتب' : 'جوال'}\n'
+        'إجراء no-feed: ${state.settings.noFeedAction}\n'
         'النظام: ${Platform.operatingSystemVersion}';
     showDialog<void>(
       context: context,

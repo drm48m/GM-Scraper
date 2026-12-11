@@ -1,5 +1,9 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
+import 'package:share_plus/share_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../state/scraper_state.dart';
@@ -51,6 +55,37 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     super.dispose();
   }
 
+  /// Same report as Settings > Advanced, but one tap from the home screen so
+  /// a "no results" run can be shared without digging through the settings.
+  void _showReport(BuildContext context, ScraperState state) {
+    final report = '${state.debugReport}\n'
+        'آخر نوع صفحة: ${state.lastPageType}\n'
+        'آخر خطأ: ${state.lastError ?? '-'}\n'
+        'الحالة: ${state.status}\n'
+        'النتائج: ${state.leads.length}\n'
+        'النظام: ${Platform.operatingSystemVersion}';
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('تقرير التشخيص'),
+        content: SingleChildScrollView(child: SelectableText(report)),
+        actions: [
+          TextButton(
+            onPressed: () {
+              Clipboard.setData(ClipboardData(text: report));
+              Navigator.of(ctx).pop();
+            },
+            child: const Text('نسخ'),
+          ),
+          TextButton(
+            onPressed: () => Share.share(report),
+            child: const Text('مشاركة'),
+          ),
+        ],
+      ),
+    );
+  }
+
   Future<void> _start() async {
     final state = context.read<ScraperState>();
     if (_queryCtrl.text.trim().isEmpty) {
@@ -72,8 +107,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
   @override
   Widget build(BuildContext context) {
-    final state = context.watch<ScraperState>();
-    return Scaffold(
+    final state = context.watch<ScraperState>();    return Scaffold(
       appBar: AppBar(
         title: const Text('GM Scraper'),
         actions: [
@@ -209,6 +243,14 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                     const SizedBox(height: 8),
                     Text(state.lastError!,
                         style: const TextStyle(color: Colors.red)),
+                  ],
+                  if (!state.running && state.settings.debugMode) ...[
+                    const SizedBox(height: 8),
+                    OutlinedButton.icon(
+                      onPressed: () => _showReport(context, state),
+                      icon: const Icon(Icons.bug_report),
+                      label: const Text('تقرير التشخيص'),
+                    ),
                   ],
                   if (state.leads.isNotEmpty && !state.running) ...[
                     const SizedBox(height: 8),

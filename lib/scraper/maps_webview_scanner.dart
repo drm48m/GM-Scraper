@@ -1,3 +1,4 @@
+import 'dart:collection';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
@@ -43,21 +44,35 @@ class PlaceDetails {
 /// It is used to load Google Maps pages and, with a second instance, to render
 /// JavaScript-heavy business websites.
 ///
-/// Fingerprint rule (important): the User-Agent must match the real device.
-/// A desktop UA running inside an Android WebView is a hard contradiction
-/// (touch screen + mobile GPU + Windows UA) and is one of the strongest bot
-/// signals Google uses. So [desktop] is false by default and, when false, we
-/// send no User-Agent at all and let the WebView report the device's own.
+  /// Fingerprint rule (important): the User-Agent must match the real device.
+  /// A desktop UA running inside an Android WebView is a hard contradiction
+  /// (touch screen + mobile GPU + Windows UA) and is one of the strongest bot
+  /// signals Google uses. So [desktop] is false by default and, when false, we
+  /// send no User-Agent at all and let the WebView report the device's own.
+  ///
+  /// [desktop] is therefore used for the desktop *layout* only: the Android
+  /// WebView can be told to pretend it is not touch capable (`hover: hover`,
+  /// no touch points), which makes Google render the desktop Maps layout while
+  /// the real device User-Agent is still sent.
 class MapsBrowser {
-  MapsBrowser({this.desktop = false});
+  MapsBrowser({bool desktop = false}) : _desktop = desktop;
 
   /// Desktop layout is the one the original selectors were built for.
   /// Kept only as a fallback: the selectors below work on both layouts.
-  final bool desktop;
+  /// It is mutable so a failed mobile area can be retried in the desktop
+  /// layout on the same session (see [restart]).
+  bool _desktop;
+
+  bool get isDesktop => _desktop;
 
   static const String _desktopUA =
       'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
       '(KHTML, like Gecko) Chrome/138.0.0.0 Safari/537.36';
+
+  /// Media-feature overrides that make the mobile WebView look like a
+  /// non-touch desktop browser to the site. Only used when [desktop] is true.
+  static const String _desktopMedia =
+      'hover: hover, pointer: fine, any-hover: hover, any-pointer: fine';
 
   HeadlessInAppWebView? _headless;
   InAppWebViewController? _c;
@@ -74,6 +89,13 @@ class MapsBrowser {
   /// other layouts such as mobile) the nearest scrollable parent of a place link.
   static const String _feedFn =
       r'''function gmFeed(){var x=document.querySelector('div[role="feed"]');if(x)return x;var a=document.querySelector('a[href*="/maps/place/"]');var e=a;while(e&&e!==document.body){var cs=getComputedStyle(e);if((cs.overflowY==='auto'||cs.overflowY==='scroll')&&e.scrollHeight>e.clientHeight+20)return e;e=e.parentElement;}return null;}''';
+
+  /// `gmFeed` above, plus a fallback: on some mobile layouts the results list
+  /// has no role=feed and no scrollable ancestor (the window scrolls instead).
+  /// Then the nearest container that holds many place links is used, and
+  /// `window` as the last resort, so the list is still scrolled and read.
+  static const String _feedFnWide =
+      r'''function gmFeedW(){var x=gmFeed();if(x)return x;var a=document.querySelector('a[href*="/maps/place/"]');if(!a)return null;var e=a.parentElement;for(var d=0;e&&d<8;d++){if(e.querySelectorAll('a[href*="/maps/place/"]').length>1)return e;e=e.parentElement;}return window;}''';
 
   /// Hybrid place-details reader. Every field tries the desktop markup first
   /// and then the mobile markup (English and Arabic labels), so the same
@@ -143,8 +165,17 @@ class MapsBrowser {
 })()''';
 
   /// Describes the page structure (for the diagnostics report).
+  ///
+  /// Besides the role counters it now reports what decides the feed check:
+  /// how many scrollable containers exist, the width of the results panel and
+  /// whether the device reports a touch screen. That is enough to tell a
+  /// "results list did not render" page from a "results are there but the
+  /// reader did not recognise the container" page.
   static const String _probeJs =
-      r'''(function(){try{var roles={};var els=document.querySelectorAll('[role]');for(var i=0;i<els.length&&i<2000;i++){var r=els[i].getAttribute('role');roles[r]=(roles[r]||0)+1;}return JSON.stringify({url:location.href.slice(0,120),title:document.title,placeLinks:document.querySelectorAll('a[href*="/maps/place/"]').length,h1:document.querySelectorAll('h1').length,roles:roles,w:window.innerWidth,text:(document.body&&document.body.innerText||'').slice(0,200)});}catch(e){return 'ERR';}})()''';
+      r'''(function(){try{var roles={};var els=document.querySelectorAll('[role]');for(var i=0;i<els.length&&i<2000;i++){var r=els[i].getAttribute('role');roles[r]=(roles[r]||0)+1;}
+var scrollers=0;var all=document.querySelectorAll('div');for(var j=0;j<all.length&&j<4000;j++){var cs=getComputedStyle(all[j]);if((cs.overflowY==='auto'||cs.overflowY==='scroll')&&all[j].scrollHeight>all[j].clientHeight+50)scrollers++;}
+var panel=0;var a=document.querySelector('a[href*="/maps/place/"]');if(a){var e=a;while(e&&e!==document.body){var r2=e.getBoundingClientRect();if(r2.width>150){panel=Math.round(r2.width);break;}e=e.parentElement;}}
+return JSON.stringify({url:location.href.slice(0,160),title:document.title,placeLinks:document.querySelectorAll('a[href*="/maps/place/"]').length,h1:document.querySelectorAll('h1').length,roles:roles,w:window.innerWidth,h:window.innerHeight,coarse:!!(window.matchMedia&&window.matchMedia('(pointer: coarse)').matches),touch:('ontouchstart' in window),scrollers:scrollers,panelW:panel,feed:!!document.querySelector('div[role="feed"]'),text:(document.body&&document.body.innerText||'').slice(0,300)});}catch(e){return 'ERR';}})()''';
 
   /// Consent screen: Google localises the buttons, so match by several
   /// languages instead of only English.
@@ -184,10 +215,25 @@ class MapsBrowser {
         useShouldOverrideUrlLoading: true,
         // null = the WebView sends the device's own User-Agent, which is what
         // keeps the fingerprint consistent (mobile UA on a mobile device).
-        userAgent: desktop ? _desktopUA : null,
+        // In desktop mode the desktop UA is only sent together with the
+        // matching media features below, so UA and layout agree.
+        userAgent: _desktop ? _desktopUA : null,
+        // Ask the page for the desktop layout. Without this an Android WebView
+        // still reports a touch screen and Google keeps the mobile layout.
+        useWideViewPort: true,
+        loadWithOverviewMode: true,
+        supportZoom: true,
         mediaPlaybackRequiresUserGesture: true,
         transparentBackground: true,
       ),
+      initialUserScripts: UnmodifiableListView<UserScript>([
+        UserScript(
+          source: _desktop
+              ? 'window.__gmDesktop=true;window.__gmMedia="$_desktopMedia";'
+              : 'window.__gmDesktop=false;',
+          injectionTime: UserScriptInjectionTime.AT_DOCUMENT_START,
+        ),
+      ]),
       shouldOverrideUrlLoading: (controller, navigationAction) async {
         final requestUrl = navigationAction.request.url?.toString() ?? '';
         return await _isAllowedNavigation(requestUrl)
@@ -232,7 +278,11 @@ class MapsBrowser {
 
   /// Fresh session (new browser instance). Returns false if the new browser
   /// could not be created, so callers can stop instead of retrying forever.
-  Future<bool> restart() async {
+  ///
+  /// [desktop] switches the layout of the new session (default: keep the
+  /// current one). The device User-Agent is kept when [desktop] is false.
+  Future<bool> restart({bool? desktop}) async {
+    _desktop = desktop ?? _desktop;
     await dispose();
     try {
       await start();
@@ -469,8 +519,22 @@ class MapsBrowser {
         ]);
         return SearchPage('ok', json, cur, 1);
       }
-      return SearchPage('no-feed', '[]', cur, 0);
+      // Mobile Maps may open on the map with the results list collapsed
+      // ("عرض القائمة" / "View list"). A real tap is emulated by clicking the
+      // button, because a `.click()` on Maps controls is often ignored.
+      if (await _openResultsList()) {
+        for (var i = 0; i < 10 && !isCancelled(); i++) {
+          final r = await _js(
+              "(function(){$_feedFn return (gmFeed()||document.querySelector('a[href*=\"/maps/place/\"]'))?'1':'0';})()");
+          if (r == '1') {
+            hasFeed = true;
+            break;
+          }
+          await Future.delayed(const Duration(milliseconds: 800));
+        }
+      }
     }
+    if (!hasFeed) return SearchPage('no-feed', '[]', cur, 0);
 
     // Google Maps virtualizes result cards: old anchors can disappear from
     // the DOM as the user scrolls. Snapshot and merge after every movement,
@@ -499,7 +563,7 @@ class MapsBrowser {
       final step = 1000 + _rng.nextInt(1000);
       final toBottom = round % 4 == 3;
       await _js(
-        "(function(){$_feedFn var f=gmFeed();"
+        "(function(){$_feedFn $_feedFnWide var f=gmFeedW();"
         "${toBottom ? '(f?f.scrollTo(0,f.scrollHeight):window.scrollTo(0,document.body.scrollHeight));' : '(f?f.scrollBy(0,$step):window.scrollBy(0,$step));'}"
         "return 1;})()",
       );
@@ -507,7 +571,7 @@ class MapsBrowser {
       await captureVisibleLinks();
 
       final end = await _js(
-          "(function(){$_feedFn var f=gmFeed();var t=(f||document.body).innerText||'';return (t.indexOf(\"You've reached the end\")>=0||t.indexOf('نهاية القائمة')>=0||t.indexOf('وصلت إلى النهاية')>=0)?'1':'0';})()");
+          "(function(){$_feedFn $_feedFnWide var f=gmFeedW();var t=(f||document.body).innerText||'';return (t.indexOf(\"You've reached the end\")>=0||t.indexOf('نهاية القائمة')>=0||t.indexOf('وصلت إلى النهاية')>=0)?'1':'0';})()");
       if (end == '1') break;
 
       if (collected.length == lastUniqueCount) {
@@ -522,6 +586,37 @@ class MapsBrowser {
     final links = jsonEncode(collected.values.toList());
     final count = collected.length;
     return SearchPage(count > 0 ? 'ok' : 'no-data', links, await _url(), count);
+  }
+
+  /// Taps the "View list" / "عرض القائمة" control when mobile Maps shows the
+  /// map with a collapsed results panel. Returns true when something was
+  /// clicked (the caller then waits for the list to render).
+  Future<bool> _openResultsList() async {
+    const js = r'''
+(function(){
+  var want=["view list","show list","عرض القائمة","إظهار القائمة","عرض النتائج","قائمة النتائج"];
+  var els=document.querySelectorAll('button,[role="button"],div[jsaction]');
+  for(var i=0;i<els.length&&i<1500;i++){
+    var t=((els[i].innerText||"")+" "+(els[i].getAttribute("aria-label")||"")).toLowerCase();
+    if(!t)continue;
+    for(var k=0;k<want.length;k++){
+      if(t.indexOf(want[k])<0)continue;
+      var r=els[i].getBoundingClientRect();
+      if(r.width<8||r.height<8)continue;
+      var x=r.left+r.width/2, y=r.top+r.height/2;
+      var o={bubbles:true,cancelable:true,clientX:x,clientY:y};
+      try{els[i].dispatchEvent(new PointerEvent("pointerdown",o));}catch(e){}
+      try{els[i].dispatchEvent(new MouseEvent("mousedown",o));}catch(e){}
+      try{els[i].dispatchEvent(new PointerEvent("pointerup",o));}catch(e){}
+      try{els[i].dispatchEvent(new MouseEvent("mouseup",o));}catch(e){}
+      try{els[i].dispatchEvent(new MouseEvent("click",o));}catch(e){}
+      try{els[i].click();}catch(e){}
+      return "1";
+    }
+  }
+  return "0";
+})()''';
+    return (await _js(js)) == '1';
   }
 
   // ------------------------------------------------------------ details ----

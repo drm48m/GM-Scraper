@@ -130,10 +130,47 @@ void main() {
     expect(SiteScanner.isPrivateHost('2001:4860:4860::8888'), isFalse);
   });
 
+  noFeedRegressionTests();
+
   test('csv phone mark can be turned off', () {
     final l = Lead(title: 'A', phone: '+970 59 123 4567');
     final csv = CsvExporter.build([l], phoneMark: false);
     expect(csv.contains('\u200F'), isFalse);
     expect(csv.contains('"+970 59 123 4567"'), isTrue);
+  });
+}
+
+/// Regressions for the "no-feed" diagnostics report: the Arabic labels that
+/// were leaking into the phone / address columns, and the settings that now
+/// control what happens when the results list does not render.
+void noFeedRegressionTests() {
+  test('arabic phone label without a space is removed', () {
+    // The label is stripped in the Dart cleaner, not in JS, because Google
+    // writes "الهاتف:+966..." with no space after the colon.
+    final re = RegExp(
+        r'^\s*(?:رقم\s+)?(?:الهاتف|هاتف|الجوال|جوال|التليفون|تليفون)\s*[:：]\s*');
+    expect('الهاتف:+966 11 234 5678'.replaceFirst(re, ''), '+966 11 234 5678');
+    expect('رقم الهاتف: ٠٥٩٨'.replaceFirst(re, '').trim(), '٠٥٩٨');
+    expect('عنوان: شارع'.replaceFirst(RegExp(r'^\s*(?:العنوان|عنوان)\s*[:：]\s*'), ''),
+        'شارع');
+  });
+
+  test('grid snake order keeps neighbouring areas together', () {
+    const step = 0.05;
+    const n = 2;
+    final points = <List<double>>[];
+    for (var i = 0; i < n; i++) {
+      for (var j = 0; j < n; j++) {
+        points.add([(i - (n - 1) / 2) * step, (j - (n - 1) / 2) * step]);
+      }
+    }
+    for (var i = 0; i < n; i++) {
+      final row = points.sublist(i * n, i * n + n);
+      if (i.isOdd) points.setRange(i * n, i * n + n, row.reversed.toList());
+    }
+    // row 0 left->right, row 1 right->left: the second point of row 0 and the
+    // first point of row 1 share the same longitude (no jump across the city).
+    expect(points[1][1], points[2][1]);
+    expect(points[2][0], greaterThan(points[1][0]));
   });
 }

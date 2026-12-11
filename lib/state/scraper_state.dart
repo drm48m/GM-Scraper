@@ -38,6 +38,19 @@ class ScrapeSettings {
   /// WebView and the IP decide, which is the safest fingerprint.
   String language = '';
 
+  /// Grid order: 'snake' walks the areas row by row (spatially adjacent, like
+  /// a person panning the map). 'random' keeps the old random order.
+  String gridOrder = 'snake';
+
+  /// What to do when the results list does not render for an area:
+  /// 'once' = wait and retry the same area once (previous behaviour),
+  /// 'twice' = two retries, 'skip' = move to the next area, 'stop' = halt.
+  String noFeedAction = 'twice';
+
+  /// Retry an area in the desktop layout on the same session (same device
+  /// User-Agent, only the layout changes). Last resort before giving up.
+  bool desktopFallback = true;
+
   /// Adds an invisible right-to-left mark before phone numbers in the CSV so
   /// Excel/Sheets keep the "+" and leading zeros. Turn it off when the numbers
   /// are fed to another tool.
@@ -57,8 +70,15 @@ class ScrapeSettings {
       desktopBrowser = p.getBool('desktopBrowser') ?? desktopBrowser;
       debugMode = p.getBool('debugMode') ?? debugMode;
       language = p.getString('language') ?? language;
+      gridOrder = p.getString('gridOrder') ?? gridOrder;
+      noFeedAction = p.getString('noFeedAction') ?? noFeedAction;
+      desktopFallback = p.getBool('desktopFallback') ?? desktopFallback;
       csvPhoneMark = p.getBool('csvPhoneMark') ?? csvPhoneMark;
       if (delayMaxMs < delayMinMs) delayMaxMs = delayMinMs;
+      if (gridOrder != 'random') gridOrder = 'snake';
+      if (!const ['once', 'twice', 'skip', 'stop'].contains(noFeedAction)) {
+        noFeedAction = 'twice';
+      }
     } catch (_) {}
   }
 
@@ -76,6 +96,9 @@ class ScrapeSettings {
       await p.setBool('desktopBrowser', desktopBrowser);
       await p.setBool('debugMode', debugMode);
       await p.setString('language', language);
+      await p.setString('gridOrder', gridOrder);
+      await p.setString('noFeedAction', noFeedAction);
+      await p.setBool('desktopFallback', desktopFallback);
       await p.setBool('csvPhoneMark', csvPhoneMark);
     } catch (_) {}
   }
@@ -108,6 +131,7 @@ class ScraperState extends ChangeNotifier {
   int _probesLeft = 3;
   bool _halted = false;
   bool _serviceHeld = false;
+  bool _forceDesktop = false;
   String _lastPushed = '';
   Future<void> _saveChain = Future.value();
   DateTime _lastSaveAt = DateTime.fromMillisecondsSinceEpoch(0);
@@ -234,18 +258,18 @@ class ScraperState extends ChangeNotifier {
       for (final l in leads) {
         l.updateScore();
       }
-      if (!cancelled && !_halted) {
-        leads.sort((a, b) {
-          final c = b.score.compareTo(a.score);
-          if (c != 0) return c;
-          return _ratingNum(b).compareTo(_ratingNum(a));
-        });
-      }
+    if (!cancelled && !_halted) {
+      leads.sort((a, b) {
+        final c = b.score.compareTo(a.score);
+        if (c != 0) return c;
+        return _ratingNum(b).compareTo(_ratingNum(a));
+      });
+    }
 
-      if (cancelled) {
-        status = 'أُلغيت المهمة — يمكنك استئنافها لاحقاً';
-        await _saveJob(jobPhase, jobIndex);
-      } else if (_halted) {
+    if (cancelled) {
+      status = 'أُلغيت المهمة — يمكنك استئنافها لاحقاً';
+      await _saveJob('search', jobIndex);
+    } else if (_halted) {
         // Always tell the user why the job stopped; a silent halt looks like
         // a crash.
         if (status.isEmpty || !status.startsWith('توقف')) {
@@ -266,7 +290,15 @@ class ScraperState extends ChangeNotifier {
     } catch (e) {
       lastError = 'خطأ غير متوقع: $e';
       status = 'توقفت المهمة بسبب خطأ — النتائج محفوظة ويمكن الاستئناف';
-      await _saveJob(jobPhase == 'done' ? 'search' : jobPhase, jobIndex);
+      // Point the resume at a phase that still has work. If this run was a
+      // resume and it crashed again, resuming at the same phase would restart
+      // the same step forever, so an enrich/scan crash falls back to 'search'.
+      final ph = switch (jobPhase) {
+        'search' => 'search',
+        'enrich' => startPhase == 'enrich' ? 'search' : 'enrich',
+        _ => leads.isEmpty ? 'search' : 'scan',
+      };
+      await _saveJob(ph, ph == 'search' ? 0 : jobIndex);
     } finally {
       await browser.dispose();
       await siteBrowser.dispose();
@@ -303,6 +335,8 @@ class ScraperState extends ChangeNotifier {
       if (center == null) {
         lastError =
             'ما لقيت إحداثيات "$jobCity" — رح أبحث بمنطقة وحدة (نطاق البحث ما رح يتطبق)';
+        status = 'تحذير: ما لقيت المدينة — البحث بمنطقة وحدة';
+        _notify();
       }
     }
 
@@ -318,6 +352,18 @@ class ScraperState extends ChangeNotifier {
             center[0] + (i - (n - 1) / 2) * step,
             center[1] + (j - (n - 1) / 2) * step,
           ]);
+        }
+      }
+      // Snake order: area 1 -> 2 -> 3 in a row, then back, instead of a random
+      // jump across the city. Google sees the same number of requests either
+      // way, but the movement looks like a person panning the map.
+      if (settings.gridOrder != 'random') {
+        for (var i = 0; i < n; i++) {
+          final row = points.sublist(i * n, i * n + n);
+          if (i.isOdd) {
+            final rev = row.reversed.toList();
+            points.setRange(i * n, i * n + n, rev);
+          }
         }
       }
     }
@@ -348,17 +394,45 @@ class ScraperState extends ChangeNotifier {
       if (page == null) break;
 
       // The result list sometimes does not render (slow page, layout change).
-      // Wait a little and try the same area once more on the SAME browser
-      // session. We never switch to a desktop fingerprint on a phone.
-      if (page.status == 'no-feed') {
+      // Wait and retry the same area on the SAME browser session — we never
+      // switch the device User-Agent. How many retries happen, and whether an
+      // empty area is skipped, is controlled from the settings.
+      final maxNoFeedRetries = settings.noFeedAction == 'once' ? 1 : 2;
+      for (var r = 0;
+          page != null &&
+              page.status == 'no-feed' &&
+              r < maxNoFeedRetries &&
+              settings.noFeedAction != 'skip' &&
+              settings.noFeedAction != 'stop';
+          r++) {
         if (settings.debugMode) {
-          _debug('no-feed — إعادة المحاولة مرة واحدة بعد انتظار\n');
+          _debug('no-feed — إعادة المحاولة ${r + 1} من $maxNoFeedRetries بعد انتظار\n');
         }
         final waited = await _sleep(Duration(seconds: 20 + _rng.nextInt(11)),
             label: 'ما ظهرت قائمة النتائج — إعادة المحاولة بعد');
         if (!waited) break;
         page = await _searchWithRetry(browser, url);
-        if (page == null) break;
+      }
+      if (page == null) break;
+
+      // Last resort: same session, same device User-Agent, desktop layout.
+      // Kept on the same browser so the Google session (cookies) is kept.
+      if (page.status == 'no-feed' &&
+          settings.desktopFallback &&
+          !settings.desktopBrowser) {
+        if (settings.debugMode) {
+          _debug('no-feed — محاولة أخيرة بتخطيط سطح المكتب (نفس الجلسة)\n');
+        }
+        if (await browser.restart(desktop: true)) {
+          final again = await _searchWithRetry(browser, url);
+          if (again != null && again.status == 'ok') {
+            page = again;
+            _debug('نجح تخطيط سطح المكتب — أُبقي عليه لبقية المهمة\n');
+            // Keep the desktop layout for the rest of the run: details pages
+            // use the same markup the desktop selectors expect.
+            _forceDesktop = true;
+          }
+        }
       }
 
       lastPageType = page.status;
@@ -372,10 +446,29 @@ class ScraperState extends ChangeNotifier {
         _noFeedStrikes++;
         // One empty area can be normal (sea, desert). Stop when nothing was
         // found yet, or when it happens twice in a row.
-        if (leads.isEmpty || _noFeedStrikes >= 2) {
+        final giveUp = leads.isEmpty || _noFeedStrikes >= 2;
+        if (settings.noFeedAction == 'stop' && giveUp) {
           lastError = settings.desktopBrowser
               ? 'ما ظهرت قائمة النتائج (وضع سطح المكتب) — ابعت تقرير التشخيص من الإعدادات > متقدم'
-              : 'ما ظهرت قائمة النتائج على الجوال بعد محاولتين — ابعت تقرير التشخيص (الإعدادات > متقدم) لتعديل القراءة';
+              : 'ما ظهرت قائمة النتائج على الجوال بعد كل المحاولات — ابعت تقرير التشخيص (الإعدادات > متقدم) لتعديل القراءة';
+          status = 'توقف: ما ظهرت قائمة النتائج';
+          _halted = true;
+          break;
+        }
+        if (giveUp && settings.noFeedAction == 'skip') {
+          // Skip only this area; the job keeps going and is not marked as
+          // halted. The report still shows how many areas were empty.
+          _debug('منطقة ${p + 1}: تخطّي (ما ظهرت القائمة)\n');
+          _noFeedStrikes = 0;
+          await _saveJobThrottled('search', p + 1);
+          _notify();
+          if (!await _afterGooglePage()) break;
+          continue;
+        }
+        if (giveUp) {
+          lastError = settings.desktopBrowser
+              ? 'ما ظهرت قائمة النتائج (وضع سطح المكتب) — ابعت تقرير التشخيص من الإعدادات > متقدم'
+              : 'ما ظهرت قائمة النتائج على الجوال بعد كل المحاولات — ابعت تقرير التشخيص (الإعدادات > متقدم) لتعديل القراءة';
           status = 'توقف: ما ظهرت قائمة النتائج';
           _halted = true;
           break;
@@ -396,7 +489,7 @@ class ScraperState extends ChangeNotifier {
         lastError = _pageStatusMessage(page.status) +
             (browser.lastErrorDetail.isEmpty
                 ? ''
-                : ' [' + browser.lastErrorDetail + ']');
+                : ' [${browser.lastErrorDetail}]');
       }
 
       var found = maps.parseLinks(page.linksJson);
@@ -429,6 +522,8 @@ class ScraperState extends ChangeNotifier {
     // Bounded: a browser that keeps returning the block page must not loop
     // forever (each `_handleBlock` already waits 10-30 minutes).
     for (var attempt = 0; attempt < 3 && !cancelled; attempt++) {
+    // A desktop fallback that worked stays on for the rest of the job.
+    if (_forceDesktop) await b.restart(desktop: true);
       final page = await b.searchPage(url, isCancelled: () => cancelled);
       if (page.status == 'blocked') {
         if (!await _handleBlock(b)) {
@@ -492,6 +587,10 @@ class ScraperState extends ChangeNotifier {
       if (_halted || cancelled || d == null) break;
 
       _recordDetail();
+      // Every details page the browser loaded counts against the hourly
+      // quota, even when the page could not be read: it was still a request
+      // to Google, which is what the quota protects against.
+      _detailQuotaOk();
       if (!d.ok && settings.debugMode && _probesLeft > 0) {
         _probesLeft--;
         _debug('probe(details): ${await browser.probe()}\n');
@@ -771,11 +870,15 @@ class ScraperState extends ChangeNotifier {
 
   Future<void> clearResults() async {
     leads.clear();
+    jobQuery = '';
+    jobCity = '';
     jobPhase = 'done';
     jobIndex = 0;
+    lastError = null;
+    lastPageType = '';
     await _saveJob('done', 0);
     status = 'تم مسح النتائج المحفوظة';
-    notifyListeners();
+    _notify();
   }
 
   bool get canResume => jobPhase != 'done' && jobQuery.isNotEmpty && !running;
@@ -894,6 +997,8 @@ class ScraperState extends ChangeNotifier {
   /// Google's aria-label for a phone is often `📞 +970 59 ...`. The private-use
   /// block covers its icon font, and the symbol/pictograph blocks cover real
   /// emoji, so both are removed before the number is kept.
+  ///
+  /// Text shown to the user for each page status.
   String _pageStatusMessage(String st) {
     switch (st) {
       case 'init-error':
@@ -911,7 +1016,16 @@ class ScraperState extends ChangeNotifier {
   }
 
   String _cleanPhone(String s) {
-    var v = normalizeDigits(s).replaceAll(RegExp(r'[\uE000-\uF8FF]'), '').trim();
+    // Google's aria-label is "Phone: +966 ..." in English, but in Arabic it
+    // is "الهاتف: +966 ..." / "هاتف: ..." / "رقم الهاتف: ...", and the label
+    // is followed by the number with no space: the ":" test in stripLabel
+    // needs the space, so the Arabic label is removed first.
+    var v = normalizeDigits(s)
+        .replaceAll(RegExp(r'[\uE000-\uF8FF]'), '')
+        .replaceFirst(
+            RegExp(r'^\s*(?:رقم\s+)?(?:الهاتف|هاتف|الجوال|جوال|التليفون|تليفون)\s*[:：]\s*'),
+            '')
+        .trim();
     v = stripLabel(v);
     return v.replaceAll(RegExp(r'[^\d+ ()-]'), '').trim();
   }
@@ -931,7 +1045,10 @@ class ScraperState extends ChangeNotifier {
   }
 
   String _cleanAddr(String s) {
-    final v = s.replaceAll(RegExp(r'[\uE000-\uF8FF]'), '').trim();
+    final v = s
+        .replaceAll(RegExp(r'[\uE000-\uF8FF]'), '')
+        .replaceFirst(RegExp(r'^\s*(?:العنوان|عنوان)\s*[:：]\s*'), '')
+        .trim();
     return stripLabel(v);
   }
 
