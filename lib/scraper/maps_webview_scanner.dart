@@ -195,14 +195,14 @@ class MapsBrowser {
         if (d != null && !d.isCompleted) d.complete();
       },
       onReceivedError: (c, req, err) {
-        // ERR_ABORTED (-3) is a normal "navigation cancelled" event that
+        // net::ERR_ABORTED is a normal "navigation cancelled" event that
         // WebView fires on redirects and replaced loads — not a failure.
-        final code = err.errorCode ?? 0;
-        if (code == -3) return;
+        final desc = err.description.toLowerCase();
+        if (desc.contains('abort')) return;
         if (req.isForMainFrame == true) {
           _loadError = true;
           _lastGoError = 'page-error';
-          _lastErrorCode = code;
+          _lastErrorDetail = err.description;
           final d = _loadDone;
           if (d != null && !d.isCompleted) d.complete();
         }
@@ -245,9 +245,9 @@ class MapsBrowser {
   // --------------------------------------------------------- primitives ----
 
   String _lastGoError = '';
-  int _lastErrorCode = 0;
+  String _lastErrorDetail = '';
 
-  int get lastErrorCode => _lastErrorCode;
+  String get lastErrorDetail => _lastErrorDetail;
 
   Future<bool> _go(String url, Duration timeout) async {
     final c = _c;

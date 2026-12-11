@@ -384,9 +384,9 @@ class ScraperState extends ChangeNotifier {
           page.status == 'page-error' ||
           page.status == 'init-error') {
         lastError = _pageStatusMessage(page.status) +
-            (browser.lastErrorCode == 0
+            (browser.lastErrorDetail.isEmpty
                 ? ''
-                : ' (كود ' + browser.lastErrorCode.toString() + ')');
+                : ' [' + browser.lastErrorDetail + ']');
       }
 
       var found = maps.parseLinks(page.linksJson);
