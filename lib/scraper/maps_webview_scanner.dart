@@ -7,6 +7,8 @@ import 'dart:io';
 
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 
+import '../maps_client.dart';
+
 class SearchPage {
   /// ok | no-data | no-feed | consent | blocked | init-error | timeout | nav-error | load-error
   final String status;
@@ -657,9 +659,27 @@ return JSON.stringify({url:location.href.slice(0,160),title:document.title,place
     }
     if (!hasFeed) {
       // القائمة لم تُفتح (نافذة أو تخطيط): اقرأ الروابط من كود الصفحة الخام.
-      final raw = await currentHtml();
-      final links = _linksFromRawHtml(raw);
-      return SearchPage('no-feed', links, cur, _linksCount(links));
+      var raw = await currentHtml();
+      var links = _linksFromRawHtml(raw);
+      var count = _linksCount(links);
+      if (count == 0) {
+        // الحل القوي: صفحة "lite map-search" — HTML ثابتة فيها نتائج
+        // البحث حتى بدون قائمة متحركة (نفس ما يستخدمه المحترفون).
+        final qm = RegExp(r'/maps/search/([^/@?]+)').firstMatch(url);
+        final lite = 'https://www.google.com/search?tbm=map&hl=en&q=' +
+            (qm == null ? '' : qm.group(1)!);
+        await _go(lite, const Duration(seconds: 60));
+        await Future.delayed(const Duration(seconds: 2));
+        await captureVisibleLinks();
+        raw = await currentHtml();
+        links = _linksFromRawHtml(raw);
+        count = _linksCount(links);
+        if (count == 0) {
+          links = MapsClient().liteLinksFromHtml(raw);
+          count = _linksCount(links);
+        }
+      }
+      return SearchPage('no-feed', links, cur, count);
     }
 
     // Google Maps virtualizes result cards: old anchors can disappear from
