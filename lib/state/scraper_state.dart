@@ -1,5 +1,3 @@
-/// إصدار التطبيق — يظهر بالتقرير والشاشة الرئيسية.
-
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
@@ -10,11 +8,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 
-/// إصدار التطبيق — يظهر بالتقرير والشاشة الرئيسية。
-const String kAppVersion = '1.4.0';
-
 import '../core/task_handler.dart';
-import '../core/text_utils.dart';
 import '../core/text_utils.dart';
 import '../models/lead.dart';
 import '../scraper/maps_client.dart';
@@ -22,7 +16,9 @@ import '../scraper/maps_webview_scanner.dart';
 import '../scraper/site_scanner.dart';
 import 'place_cache.dart';
 
-/// إعدادات المهمة القابلة للتعديل من شاشة الإعدادات (تنحفظ على الجهاز).
+/// إصدار التطبيق — يظهر بالتقرير والشاشة الرئيسية。
+const String kAppVersion = '1.4.0';
+
 class ScrapeSettings {
   // الحماية من الحظر
   int delayMinMs = 2000;
