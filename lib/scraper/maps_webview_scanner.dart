@@ -7,7 +7,7 @@ import 'dart:io';
 
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 
-import '../maps_client.dart';
+import 'maps_client.dart';
 
 class SearchPage {
   /// ok | no-data | no-feed | consent | blocked | init-error | timeout | nav-error | load-error
