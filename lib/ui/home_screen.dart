@@ -134,7 +134,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   Widget build(BuildContext context) {
     final state = context.watch<ScraperState>();    return Scaffold(
       appBar: AppBar(
-        title: const Text('GM Scraper v' + kAppVersion),
+        title: Text('GM Scraper v' + kAppVersion),
         actions: [
           IconButton(
             tooltip: 'الإعدادات',
