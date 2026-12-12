@@ -670,7 +670,6 @@ return JSON.stringify({url:location.href.slice(0,160),title:document.title,place
             (qm == null ? '' : qm.group(1)!);
         await _go(lite, const Duration(seconds: 60));
         await Future.delayed(const Duration(seconds: 2));
-        await captureVisibleLinks();
         raw = await currentHtml();
         links = _linksFromRawHtml(raw);
         count = _linksCount(links);
