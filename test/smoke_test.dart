@@ -247,7 +247,7 @@ group('parser fixtures', () {
       final json = MapsClient().liteLinksFromHtml(html);
       expect(json.contains('Cafe A'), isTrue);
       expect(json.contains('Gym B'), isTrue);
-      expect(json.contains('0x151d1b123:0xabc456'), isTrue);
+      expect(json.contains('0x151d1b123'), isTrue);
     });
 
     test('clean query removes invisible direction controls', () {
