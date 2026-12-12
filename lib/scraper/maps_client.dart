@@ -182,14 +182,18 @@ class MapsClient {
       if (!seen.add(fid.toLowerCase())) continue;
       final start = max(0, m.start - 400);
       final end = min(text.length, m.end + 400);
+      // اختر أقرب اسم حقيقي للـ fid (ليس أول اسم بالنافذة).
       var name = '';
+      var bestDist = 1 << 30;
       for (final nm in nameRe.allMatches(text.substring(start, end))) {
         final cand = nm.group(1)!;
-        // لا تقبل معرف الميزة أو نصوص الروابط كاسم.
+        // لا تقبل معرف الميزة أو النصوص الشبيهة بالروابط كاسم.
         if (cand.contains(':') || cand.startsWith('0x')) continue;
-        if (_isRealName(cand) && !_looksLikeCssClass(cand)) {
+        if (!_isRealName(cand) || _looksLikeCssClass(cand)) continue;
+        final dist = ((start + nm.start) - m.start).abs();
+        if (dist < bestDist) {
+          bestDist = dist;
           name = cand;
-          break;
         }
       }
       if (name.isEmpty) continue;
