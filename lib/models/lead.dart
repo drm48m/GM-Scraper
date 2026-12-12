@@ -20,6 +20,8 @@ class Lead {
 
   /// Full Google Maps URL of the place (used to open its details page).
   String mapsUrl;
+  int emailConfidence;
+  String emailSource;
 
   /// True once the place details page was read successfully.
   bool detailsDone;
@@ -45,6 +47,8 @@ class Lead {
     this.fetchStatus = '',
     this.placeId = '',
     this.mapsUrl = '',
+    this.emailConfidence = 0,
+    this.emailSource = '',
     this.detailsDone = false,
     this.score = 0,
   });
@@ -112,6 +116,8 @@ class Lead {
     'website_fetch_status',
     'place_id',
     'maps_url',
+    'email_confidence',
+    'email_source',
   ];
 
   List<String> toCsvRow() => [
@@ -133,6 +139,8 @@ class Lead {
         fetchStatus,
         placeId,
         mapsUrl,
+        emailConfidence.toString(),
+        emailSource,
       ];
 
   Map<String, dynamic> toJson() => {
@@ -153,6 +161,8 @@ class Lead {
         'fetchStatus': fetchStatus,
         'placeId': placeId,
         'mapsUrl': mapsUrl,
+      'emailConfidence': emailConfidence,
+      'emailSource': emailSource,
         'detailsDone': detailsDone,
         'score': score,
       };

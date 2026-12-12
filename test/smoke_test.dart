@@ -225,4 +225,11 @@ group('parser fixtures', () {
       expect(wa?.url, '+970591234567');
     });
 
+
+    test('invisible bidi marks are stripped from inputs', () {
+      expect(stripInvisible('الرياض\u200e'), 'الرياض');
+      expect(stripInvisible('coffee\u200d shops'), 'coffee shops');
+      expect(stripInvisible('دراسية\ufeff'), 'دراسية');
+    });
+
 }

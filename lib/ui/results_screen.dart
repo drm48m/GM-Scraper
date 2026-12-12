@@ -150,6 +150,7 @@ class _ResultsScreenState extends State<ResultsScreen> {
                     itemBuilder: (_, i) => _LeadCard(
                       lead: rows[i],
                       onMessage: _snack,
+                      countryDial: state.settings.phoneCountryCode,
                     ),
                   ),
           ),
@@ -162,8 +163,10 @@ class _ResultsScreenState extends State<ResultsScreen> {
 class _LeadCard extends StatelessWidget {
   final Lead lead;
   final void Function(String) onMessage;
+  final String countryDial;
 
-  const _LeadCard({required this.lead, required this.onMessage});
+  const _LeadCard(
+      {required this.lead, required this.onMessage, this.countryDial = ''});
 
   Color _badgeColor() {
     if (lead.score >= 75) return Colors.green.shade100;
@@ -186,7 +189,10 @@ class _LeadCard extends StatelessWidget {
     final p = _cleanPhone();
     if (p.startsWith('+')) return p.substring(1);
     if (p.startsWith('00')) return p.substring(2);
-    return null; // رقم محلي بدون مفتاح الدولة
+    // رقم محلي (059...): حوّله لصيغة دولية بمفتاح الدولة من الإعدادات.
+    final cc = countryDial.replaceAll(RegExp(r'[^0-9]'), '');
+    if (cc.isNotEmpty && p.startsWith('0')) return cc + p.substring(1);
+    return null;
   }
 
   String _siteUrl() {

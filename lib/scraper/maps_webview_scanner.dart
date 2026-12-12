@@ -615,8 +615,8 @@ return JSON.stringify({url:location.href.slice(0,160),title:document.title,place
     const js = r'''
 (function(){
   var want=["view list","show list","عرض القائمة","إظهار القائمة","عرض النتائج","قائمة النتائج"];
-  var els=document.querySelectorAll('button,[role="button"],div[jsaction]');
-  for(var i=0;i<els.length&&i<1500;i++){
+  var els=document.querySelectorAll('button,[role="button"],div[jsaction],a,[role="link"],span');
+  for(var i=0;i<els.length&&i<2000;i++){
     var t=((els[i].innerText||"")+" "+(els[i].getAttribute("aria-label")||"")).toLowerCase();
     if(!t)continue;
     for(var k=0;k<want.length;k++){
@@ -627,10 +627,18 @@ return JSON.stringify({url:location.href.slice(0,160),title:document.title,place
       var o={bubbles:true,cancelable:true,clientX:x,clientY:y};
       try{els[i].dispatchEvent(new PointerEvent("pointerdown",o));}catch(e){}
       try{els[i].dispatchEvent(new MouseEvent("mousedown",o));}catch(e){}
+      try{els[i].dispatchEvent(new TouchEvent("touchstart",{bubbles:true,cancelable:true}));}catch(e){}
       try{els[i].dispatchEvent(new PointerEvent("pointerup",o));}catch(e){}
       try{els[i].dispatchEvent(new MouseEvent("mouseup",o));}catch(e){}
+      try{els[i].dispatchEvent(new TouchEvent("touchend",{bubbles:true,cancelable:true}));}catch(e){}
       try{els[i].dispatchEvent(new MouseEvent("click",o));}catch(e){}
       try{els[i].click();}catch(e){}
+      var hit=null;
+      try{hit=document.elementFromPoint(x,y);}catch(e){}
+      if(hit&&hit!==els[i]){
+        try{hit.dispatchEvent(new MouseEvent("click",o));}catch(e){}
+        try{hit.click();}catch(e){}
+      }
       return "1";
     }
   }

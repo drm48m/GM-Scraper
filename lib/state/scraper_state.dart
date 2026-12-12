@@ -10,6 +10,7 @@ import 'package:wakelock_plus/wakelock_plus.dart';
 
 import '../core/task_handler.dart';
 import '../core/text_utils.dart';
+import '../core/text_utils.dart';
 import '../models/lead.dart';
 import '../scraper/maps_client.dart';
 import '../scraper/maps_webview_scanner.dart';
@@ -56,6 +57,9 @@ class ScrapeSettings {
   /// are fed to another tool.
   bool csvPhoneMark = true;
 
+  /// مفتاح الدولة للأرقام المحلية (مثل 966 أو 970) — يُستخدم لزر الواتساب.
+  String phoneCountryCode = '';
+
   Future<void> load() async {
     try {
       final p = await SharedPreferences.getInstance();
@@ -74,6 +78,7 @@ class ScrapeSettings {
       noFeedAction = p.getString('noFeedAction') ?? noFeedAction;
       desktopFallback = p.getBool('desktopFallback') ?? desktopFallback;
       csvPhoneMark = p.getBool('csvPhoneMark') ?? csvPhoneMark;
+      phoneCountryCode = p.getString('phoneCountryCode') ?? phoneCountryCode;
       if (delayMaxMs < delayMinMs) delayMaxMs = delayMinMs;
       if (gridOrder != 'random') gridOrder = 'snake';
       if (!const ['once', 'twice', 'skip', 'stop'].contains(noFeedAction)) {
@@ -100,6 +105,7 @@ class ScrapeSettings {
       await p.setString('noFeedAction', noFeedAction);
       await p.setBool('desktopFallback', desktopFallback);
       await p.setBool('csvPhoneMark', csvPhoneMark);
+      await p.setString('phoneCountryCode', phoneCountryCode);
     } catch (_) {}
   }
 }
@@ -212,8 +218,8 @@ class ScraperState extends ChangeNotifier {
     _googlePages = 0;
     _blockStrikes = 0;
     _probesLeft = 3;
-    jobQuery = query.trim();
-    jobCity = city.trim();
+    jobQuery = stripInvisible(query);
+    jobCity = stripInvisible(city);
     jobGrid = grid;
     // أمان: مهمة غير مكتملة بنفس البحث تُكمَّل — لا تُمسح أبداً.
     if (startPhase == 'search' &&
@@ -381,7 +387,11 @@ class ScraperState extends ChangeNotifier {
       }
     }
 
-    final searchQuery = jobCity.isEmpty ? jobQuery : '$jobQuery in $jobCity';
+    // الإحداثيات تثبت المنطقة بدقة؛ صيغة "in المدينة" تدفع جوجل
+    // لإعادة صياغة الاستعلام وتبديل المنطقة — تُستخدم فقط بدون إحداثيات.
+    final searchQuery = (center != null || jobCity.isEmpty)
+        ? jobQuery
+        : jobQuery + ' in ' + jobCity;
     // Older saved jobs sometimes used the full Maps URL as placeId. Normalize
     // those identities before comparing new results, otherwise resuming a job
     // can add the same business a second time under its newer feature id.

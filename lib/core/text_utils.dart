@@ -121,3 +121,23 @@ SocialMatch? classifySocialUrl(String raw) {
   }
   return SocialMatch(field, url);
 }
+
+
+/// يحذف علامات الاتجاه والأحرف غير المرئية التي تلصق من الحافظة
+/// (مثل U+200E/U+200F/U+200C/U+200D/U+FEFF) وتعطل استعلامات جوجل.
+String stripInvisible(String s) {
+  final b = StringBuffer();
+  for (final r in s.runes) {
+    if (r == 0x200E ||
+        r == 0x200F ||
+        r == 0x200C ||
+        r == 0x200D ||
+        r == 0xFEFF ||
+        r == 0x2060 ||
+        r == 0x00AD) {
+      continue;
+    }
+    b.writeCharCode(r);
+  }
+  return b.toString().trim();
+}

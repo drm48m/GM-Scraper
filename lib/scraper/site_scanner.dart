@@ -115,6 +115,7 @@ class SiteScanner {
       }
     }
     lead.emails = _pick(emails, host);
+    _setEmailMeta(lead);
     lead.updateScore();
   }
 
@@ -127,6 +128,7 @@ class SiteScanner {
     }
     _collect(html, lead, emails, withSocials: withSocials);
     lead.emails = _pick(emails, _hostOf(lead.website));
+    _setEmailMeta(lead);
   }
 
   // ----------------------------------------------------------- internals ----
@@ -198,6 +200,25 @@ class SiteScanner {
     final tld = e.split('.').last;
     if (_badTlds.contains(tld)) return false;
     return true;
+  }
+
+  void _setEmailMeta(Lead lead) {
+    if (lead.emails.isEmpty) {
+      lead.emailConfidence = 0;
+      return;
+    }
+    var conf = 70;
+    final host = _hostOf(lead.website);
+    final same = lead.emails.split(';').any((e) {
+      final d = e.trim().split('@').last;
+      return host.isNotEmpty && (d == host || d.endsWith('.' + host));
+    });
+    if (same) conf += 20;
+    if (lead.emails.contains(';')) conf += 10;
+    lead.emailConfidence = conf > 100 ? 100 : conf;
+    if (lead.emailSource.isEmpty && lead.website.isNotEmpty) {
+      lead.emailSource = lead.website;
+    }
   }
 
   String _first(String html, RegExp re, Set<String> blocked) {
