@@ -1,5 +1,7 @@
 import 'dart:io';
 
+import '../state/scraper_state.dart' show kAppVersion;
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
@@ -132,7 +134,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   Widget build(BuildContext context) {
     final state = context.watch<ScraperState>();    return Scaffold(
       appBar: AppBar(
-        title: const Text('GM Scraper'),
+        title: const Text('GM Scraper v' + kAppVersion),
         actions: [
           IconButton(
             tooltip: 'الإعدادات',
