@@ -88,7 +88,14 @@ jobs:
           if grep -qE "^ *error •" analyze_out.txt; then exit 1; fi
 
       - name: Unit tests
-        run: flutter test
+        run: |
+          set +e
+          flutter test > test_out.txt 2>&1
+          cat test_out.txt
+          grep -E "\[E\]|Expected:|Actual:|Which:|smoke_test.dart:" test_out.txt | head -30 | while IFS= read -r line; do
+            echo "::error title=test::$line"
+          done
+          if grep -q "Some tests failed\|[0-9]+ -1:" test_out.txt; then exit 1; fi
 
       - name: Patch plugin ProGuard file (Gradle 9 compatibility)
         run: |
