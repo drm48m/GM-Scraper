@@ -232,4 +232,11 @@ group('parser fixtures', () {
       expect(stripInvisible('دراسية\ufeff'), 'دراسية');
     });
 
+
+    test('bidi override marks are stripped too', () {
+      expect(stripInvisible('دراسية\u202d'), 'دراسية');
+      expect(stripInvisible('\u202eالرياض'), 'الرياض');
+      expect(stripInvisible('a\u2066b'), 'ab');
+    });
+
 }

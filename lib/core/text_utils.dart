@@ -128,10 +128,11 @@ SocialMatch? classifySocialUrl(String raw) {
 String stripInvisible(String s) {
   final b = StringBuffer();
   for (final r in s.runes) {
-    if (r == 0x200E ||
-        r == 0x200F ||
-        r == 0x200C ||
-        r == 0x200D ||
+    // كل محارف التحكم بالاتجاه والمسافات غير المرئية.
+    if ((r >= 0x200B && r <= 0x200F) ||
+        (r >= 0x202A && r <= 0x202E) ||
+        (r >= 0x2066 && r <= 0x2069) ||
+        r == 0x061C ||
         r == 0xFEFF ||
         r == 0x2060 ||
         r == 0x00AD) {

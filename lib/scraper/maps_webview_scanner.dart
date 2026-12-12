@@ -434,6 +434,55 @@ return JSON.stringify({url:location.href.slice(0,160),title:document.title,place
     }
   }
 
+  /// يغلق النوافذ المنبثقة (مثل "افتح تطبيق خرائط جوجل") التي تمنع التفاعل.
+  Future<void> _dismissOverlays() async {
+    await _js(
+        "(function(){var want=['cancel','no thanks','not now','dismiss','إلغاء','ليس الآن','لاحقاً','إغلاق'];"
+        "var els=document.querySelectorAll('button,[role=button],div[jsaction],a');"
+        "for(var i=0;i<els.length&&i<800;i++){"
+        "var t=((els[i].innerText||'')+' '+(els[i].getAttribute('aria-label')||'')).toLowerCase().trim();"
+        "if(!t||t.length>30)continue;"
+        "for(var k=0;k<want.length;k++){"
+        "if(t.indexOf(want[k])<0)continue;"
+        "var r=els[i].getBoundingClientRect();"
+        "if(r.width<8||r.height<8)continue;"
+        "try{els[i].click();}catch(e){}"
+        "return '1';}}"
+        "return '0';})()");
+  }
+
+  /// خطة أخيرة: استخراج روابط الأماكن من HTML الخام (تشمل بيانات التهيئة
+  /// المضمنة) عندما لا تُفتح قائمة النتائج أصلاً.
+  String _linksFromRawHtml(String html) {
+    var text = html;
+    text = text.replaceAll(r'\/', '/').replaceAll(r'\"', '"');
+    final out = <Map<String, String>>[];
+    final seen = <String>{};
+    final patterns = [
+      RegExp(r'href="([^"]*/maps/place/[^"]+)"'),
+      RegExp(r'href":"([^"]*/maps/place/[^"]+)"'),
+    ];
+    for (final re in patterns) {
+      for (final m in re.allMatches(text)) {
+        final href = m.group(1)!;
+        if (seen.add(href)) {
+          out.add({'href': href, 'aria': '', 'card': ''});
+        }
+        if (out.length >= 120) break;
+      }
+      if (out.isNotEmpty) break;
+    }
+    return jsonEncode(out);
+  }
+
+  int _linksCount(String json) {
+    try {
+      final d = jsonDecode(json);
+      if (d is List) return d.length;
+    } catch (_) {}
+    return 0;
+  }
+
   Future<String> _js(String src) async {
     try {
       final r = await _c?.evaluateJavascript(source: src);
@@ -515,6 +564,7 @@ return JSON.stringify({url:location.href.slice(0,160),title:document.title,place
     final cur = await _url();
     if (cls != 'ok') return SearchPage(cls, '[]', cur, 0);
 
+    await _dismissOverlays();
     var hasFeed = false;
     for (var i = 0; i < 12 && !isCancelled(); i++) {
       final r = await _js(
@@ -539,6 +589,7 @@ return JSON.stringify({url:location.href.slice(0,160),title:document.title,place
       // Mobile Maps may open on the map with the results list collapsed
       // ("عرض القائمة" / "View list"). A real tap is emulated by clicking the
       // button, because a `.click()` on Maps controls is often ignored.
+      await _dismissOverlays();
       if (await _openResultsList()) {
         for (var i = 0; i < 10 && !isCancelled(); i++) {
           final r = await _js(
@@ -551,7 +602,12 @@ return JSON.stringify({url:location.href.slice(0,160),title:document.title,place
         }
       }
     }
-    if (!hasFeed) return SearchPage('no-feed', '[]', cur, 0);
+    if (!hasFeed) {
+      // القائمة لم تُفتح (نافذة أو تخطيط): اقرأ الروابط من كود الصفحة الخام.
+      final raw = await currentHtml();
+      final links = _linksFromRawHtml(raw);
+      return SearchPage('no-feed', links, cur, _linksCount(links));
+    }
 
     // Google Maps virtualizes result cards: old anchors can disappear from
     // the DOM as the user scrolls. Snapshot and merge after every movement,
