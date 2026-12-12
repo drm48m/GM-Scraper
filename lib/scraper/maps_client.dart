@@ -166,6 +166,41 @@ class MapsClient {
     return n.trim().replaceAll(RegExp(r'\s+'), ' ');
   }
 
+  /// خطة قوية لصفحة "lite map-search": تستخرج الأسماء قرب معرفات
+  /// الميزات (0x..:0x..) حتى لو لم توجد روابط /maps/place/ — تعمل
+  /// حتى عندما تُخفي جوجل قائمة النتائج على الجوال.
+  String liteLinksFromHtml(String html) {
+    var text = html;
+    text = text.replaceAll(r'\/', '/').replaceAll(r'\"', '"');
+    final out = <Map<String, String>>[];
+    final seen = <String>{};
+    final fidRe = RegExp(r'0x[0-9a-fA-F]+:0x[0-9a-fA-F]+');
+    final nameRe = RegExp(r'"([^"]{3,90})"');
+    for (final m in fidRe.allMatches(text)) {
+      final fid = m.group(0)!;
+      if (!seen.add(fid.toLowerCase())) continue;
+      final start = max(0, m.start - 400);
+      final end = min(text.length, m.end + 400);
+      var name = '';
+      for (final nm in nameRe.allMatches(text.substring(start, end))) {
+        final cand = nm.group(1)!;
+        if (_isRealName(cand) && !_looksLikeCssClass(cand)) {
+          name = cand;
+          break;
+        }
+      }
+      if (name.isEmpty) continue;
+      out.add({
+        'href': 'https://www.google.com/maps/search/' +
+            Uri.encodeComponent(fid),
+        'aria': name,
+        'card': '',
+      });
+      if (out.length >= 120) break;
+    }
+    return jsonEncode(out);
+  }
+
   bool _isRealName(String s) {
     if (s.length < 2 || s.length > 90) return false;
     if (!RegExp(r'\p{L}', unicode: true).hasMatch(s)) return false;
