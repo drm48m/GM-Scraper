@@ -66,6 +66,8 @@ class SiteScanner {
   };
 
   /// Scans the lead's website (home + contact/about pages).
+  String _lastHomepage = '';
+
   Future<void> scan(Lead lead, {bool withSocials = true}) async {
     var site = lead.website.trim();
     if (site.isEmpty) {

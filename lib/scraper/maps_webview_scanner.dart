@@ -2,6 +2,7 @@ import 'dart:collection';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
+import 'dart:typed_data';
 import 'dart:io';
 
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
@@ -258,11 +259,25 @@ return JSON.stringify({url:location.href.slice(0,160),title:document.title,place
               host.endsWith('.lan') ||
               host.endsWith('.internal') ||
               host.endsWith('.home')) {
-            return WebResourceResponse(contentType: 'text/plain', data: '');
+            return WebResourceResponse(
+                contentType: 'text/plain', data: Uint8List(0));
           }
           final addr = InternetAddress.tryParse(host);
-          if (addr != null && isPrivateAddress(addr)) {
-            return WebResourceResponse(contentType: 'text/plain', data: '');
+          if (addr != null) {
+            final b = addr.rawAddress;
+            final priv = addr.isLoopback ||
+                addr.isLinkLocal ||
+                addr.isMulticast ||
+                (addr.type == InternetAddressType.IPv4 &&
+                    (b[0] == 10 ||
+                        b[0] == 127 ||
+                        (b[0] == 172 && b[1] >= 16 && b[1] <= 31) ||
+                        (b[0] == 192 && b[1] == 168) ||
+                        (b[0] == 169 && b[1] == 254)));
+            if (priv) {
+              return WebResourceResponse(
+                  contentType: 'text/plain', data: Uint8List(0));
+            }
           }
         } catch (_) {}
         return null;
