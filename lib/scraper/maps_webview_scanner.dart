@@ -222,8 +222,8 @@ return JSON.stringify({url:location.href.slice(0,160),title:document.title,place
         userAgent: _desktop ? _desktopUA : null,
         // Ask the page for the desktop layout. Without this an Android WebView
         // still reports a touch screen and Google keeps the mobile layout.
-        useWideViewPort: true,
-        loadWithOverviewMode: true,
+        useWideViewPort: _desktop,
+        loadWithOverviewMode: _desktop,
         supportZoom: true,
         mediaPlaybackRequiresUserGesture: true,
         transparentBackground: true,
@@ -244,6 +244,28 @@ return JSON.stringify({url:location.href.slice(0,160),title:document.title,place
         return await _isAllowedNavigation(requestUrl)
             ? NavigationActionPolicy.ALLOW
             : NavigationActionPolicy.CANCEL;
+      },
+      shouldInterceptRequest: (controller, request) async {
+        // حماية الموارد الفرعية: منع المضيفين الداخليين فقط، مع السماح
+        // بموارد data/blob والمضيفين العامة (جوجل، مواقع الشركات).
+        try {
+          final s = request.url.toString();
+          if (s.startsWith('data:') || s.startsWith('blob:')) return null;
+          final host = request.url.host.toLowerCase();
+          const blocked = ['localhost', '127.0.0.1', '0.0.0.0', '::1'];
+          if (blocked.contains(host) ||
+              host.endsWith('.local') ||
+              host.endsWith('.lan') ||
+              host.endsWith('.internal') ||
+              host.endsWith('.home')) {
+            return WebResourceResponse(contentType: 'text/plain', data: '');
+          }
+          final addr = InternetAddress.tryParse(host);
+          if (addr != null && isPrivateAddress(addr)) {
+            return WebResourceResponse(contentType: 'text/plain', data: '');
+          }
+        } catch (_) {}
+        return null;
       },
       onWebViewCreated: (c) {
         _c = c;
@@ -297,6 +319,12 @@ return JSON.stringify({url:location.href.slice(0,160),title:document.title,place
 
   Future<bool> _ensure() async {
     if (_c != null) return true;
+    // جلسة فاشلة سابقاً (_headless موجود بدون متحكم) يجب التخلص منها أولاً.
+    if (_headless != null) {
+      try {
+        await dispose();
+      } catch (_) {}
+    }
     try {
       await start();
     } catch (_) {
@@ -415,6 +443,9 @@ return JSON.stringify({url:location.href.slice(0,160),title:document.title,place
       await done.future.timeout(timeout);
     } on TimeoutException {
       _lastGoError = 'timeout';
+      try {
+        await c.stopLoading();
+      } catch (_) {}
       return false;
     } catch (_) {
       _lastGoError = 'nav-error';
@@ -436,6 +467,8 @@ return JSON.stringify({url:location.href.slice(0,160),title:document.title,place
 
   /// يغلق النوافذ المنبثقة (مثل "افتح تطبيق خرائط جوجل") التي تمنع التفاعل.
   Future<void> _dismissOverlays() async {
+    await Future.delayed(const Duration(milliseconds: 900));
+    for (var pass = 0; pass < 2; pass++) {
     await _js(
         "(function(){var want=['cancel','no thanks','not now','dismiss','إلغاء','ليس الآن','لاحقاً','إغلاق'];"
         "var els=document.querySelectorAll('button,[role=button],div[jsaction],a');"
@@ -449,6 +482,8 @@ return JSON.stringify({url:location.href.slice(0,160),title:document.title,place
         "try{els[i].click();}catch(e){}"
         "return '1';}}"
         "return '0';})()");
+      await Future.delayed(const Duration(milliseconds: 700));
+    }
   }
 
   /// خطة أخيرة: استخراج روابط الأماكن من HTML الخام (تشمل بيانات التهيئة
@@ -464,7 +499,10 @@ return JSON.stringify({url:location.href.slice(0,160),title:document.title,place
     ];
     for (final re in patterns) {
       for (final m in re.allMatches(text)) {
-        final href = m.group(1)!;
+        var href = m.group(1)!;
+        if (href.startsWith('/')) {
+          href = 'https://www.google.com' + href;
+        }
         if (seen.add(href)) {
           out.add({'href': href, 'aria': '', 'card': ''});
         }

@@ -79,6 +79,8 @@ class Lead {
   /// A cached entry may be incomplete (older app version, a place whose site
   /// scan failed). Never let it wipe something that is already known.
   void copyFrom(Lead o) {
+    if (o.emailConfidence > 0) emailConfidence = o.emailConfidence;
+    if (o.emailSource.isNotEmpty) emailSource = o.emailSource;
     if (o.phone.isNotEmpty) phone = o.phone;
     if (o.emails.isNotEmpty) emails = o.emails;
     if (o.website.isNotEmpty) website = o.website;
@@ -192,6 +194,10 @@ class Lead {
       fetchStatus: s('fetchStatus'),
       placeId: placeId,
       mapsUrl: mapsUrl,
+      emailConfidence: (j['emailConfidence'] is int)
+          ? j['emailConfidence'] as int
+          : 0,
+      emailSource: s('emailSource'),
       detailsDone: j['detailsDone'] == true,
       score: rawScore is int ? rawScore : int.tryParse(rawScore.toString()) ?? 0,
     );

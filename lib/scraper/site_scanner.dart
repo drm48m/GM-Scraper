@@ -92,6 +92,7 @@ class SiteScanner {
         final html = await _fetch(b);
         if (html == null || html.length < 300) continue;
         working = b;
+        _lastHomepage = html;
         _collect(html, lead, emails, withSocials: withSocials);
         break;
       } catch (_) {}
@@ -103,9 +104,35 @@ class SiteScanner {
     lead.fetchStatus = 'http';
 
     if (emails.length < 2) {
-      for (final p in const ['/contact', '/contact-us', '/about', '/about-us']) {
+      // روابط الاتصال الفعلية من الصفحة الرئيسية أولاً، ثم مسارات
+      // شائعة (إنجليزية + عربية) لأن مواقعنا العربية تستخدم روابط مختلفة.
+      final candidates = <String>[];
+      final linkRe = RegExp(r'href="([^"]+)"');
+      for (final m in linkRe.allMatches(_lastHomepage)) {
+        final href = m.group(1)!;
+        final low = href.toLowerCase();
+        if (low.contains('contact') ||
+            low.contains('اتصل') ||
+            low.contains('تواصل')) {
+          candidates.add(href);
+        }
+      }
+      candidates.addAll(const [
+        '/contact',
+        '/contact-us',
+        '/about',
+        '/about-us',
+        '/contact.html',
+        '/contactus',
+        '/%D8%A7%D8%AA%D8%B5%D9%84-%D8%A8%D9%86%D8%A7',
+        '/%D8%AA%D9%88%D8%A7%D8%B5%D9%84-%D9%85%D8%B9%D9%86%D8%A7',
+      ]);
+      for (final p in candidates) {
         try {
-          final html = await _fetch('$working$p');
+          final target = p.startsWith('http')
+              ? p
+              : (p.startsWith('/') ? '$working$p' : '$working/' + p);
+          final html = await _fetch(target);
           if (html != null && html.length >= 300) {
             _collect(html, lead, emails, withSocials: withSocials);
           }
@@ -135,6 +162,7 @@ class SiteScanner {
 
   void _collect(String html, Lead lead, Map<String, bool> emails,
       {required bool withSocials}) {
+    html = _deobfuscate(html);
     final prepared = _prep(html);
 
     for (final m in _mailtoRe.allMatches(prepared)) {
@@ -219,6 +247,16 @@ class SiteScanner {
     if (lead.emailSource.isEmpty && lead.website.isNotEmpty) {
       lead.emailSource = lead.website;
     }
+  }
+
+  /// فك الإيميلات المموّهة: info [at] school.com -> info@school.com
+  String _deobfuscate(String html) {
+    return html
+        .replaceAll(RegExp(r'\[(at|AT)\]'), '@')
+        .replaceAll(RegExp(r'\((at|AT)\)'), '@')
+        .replaceAll(RegExp(r'\{(at|AT)\}'), '@')
+        .replaceAll(RegExp(r'\[(dot|DOT)\]'), '.')
+        .replaceAll(RegExp(r'\((dot|DOT)\)'), '.');
   }
 
   String _first(String html, RegExp re, Set<String> blocked) {

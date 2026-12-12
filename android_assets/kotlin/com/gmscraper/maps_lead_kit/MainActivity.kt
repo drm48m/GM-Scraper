@@ -78,9 +78,13 @@ class MainActivity : FlutterActivity() {
             Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
             "GM-Scraper"
         )
-        if (!dir.exists()) dir.mkdirs()
-        val file = File(dir, name)
-        file.writeText(content, Charsets.UTF_8)
-        return file.absolutePath
+        if (!dir.exists() && !dir.mkdirs()) return null
+        return try {
+            val file = File(dir, name)
+            file.writeText(content, Charsets.UTF_8)
+            file.absolutePath
+        } catch (e: Exception) {
+            null
+        }
     }
 }

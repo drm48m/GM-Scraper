@@ -50,7 +50,7 @@ class ScrapeSettings {
 
   /// آخر حل: إعادة المنطقة بتخطيط سطح المكتب. تنبيه: هذا يغيّر بصمة
   /// المتصفح أيضاً (User-Agent ويندوز) — خيار صريح للمستخدم، مو تلقائي.
-  bool desktopFallback = false;
+  bool desktopFallback = true;
 
   /// Adds an invisible right-to-left mark before phone numbers in the CSV so
   /// Excel/Sheets keep the "+" and leading zeros. Turn it off when the numbers
@@ -218,6 +218,8 @@ class ScraperState extends ChangeNotifier {
     _googlePages = 0;
     _blockStrikes = 0;
     _probesLeft = 3;
+    final prevQuery = jobQuery;
+    final prevCity = jobCity;
     jobQuery = stripInvisible(query);
     jobCity = stripInvisible(city);
     jobGrid = grid;
@@ -225,8 +227,8 @@ class ScraperState extends ChangeNotifier {
     if (startPhase == 'search' &&
         startIndex == 0 &&
         jobPhase != 'done' &&
-        jobQuery == query.trim() &&
-        jobCity == city.trim() &&
+        prevQuery == jobQuery &&
+        prevCity == jobCity &&
         leads.isNotEmpty) {
       startPhase = jobPhase;
       startIndex = jobIndex;
@@ -671,6 +673,9 @@ class ScraperState extends ChangeNotifier {
     if (m == null) return false;
     if (m.url.isNotEmpty) {
       switch (m.field) {
+      case 'phone':
+        if (l.phone.isEmpty) l.phone = m.url;
+        return true;
         case 'facebook':
           if (l.facebook.isEmpty) l.facebook = m.url;
           break;
@@ -721,7 +726,7 @@ class ScraperState extends ChangeNotifier {
         done++;
         progress = 0.7 + 0.2 * done / todo.length;
         status = 'فحص مواقع الشركات ($done من ${todo.length})...';
-        if (done % 5 == 0) _saveJobThrottled('scan', done);
+        if (done % 5 == 0) await _saveJobThrottled('scan', done);
         _notify();
       }
     }

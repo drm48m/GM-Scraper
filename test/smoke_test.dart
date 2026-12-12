@@ -239,4 +239,12 @@ group('parser fixtures', () {
       expect(stripInvisible('a\u2066b'), 'ab');
     });
 
+
+    test('lead round trip keeps email confidence and source', () {
+      final l = Lead(title: 'A', emailConfidence: 90, emailSource: 'site.com');
+      final back = Lead.fromJson(l.toJson());
+      expect(back.emailConfidence, 90);
+      expect(back.emailSource, 'site.com');
+    });
+
 }

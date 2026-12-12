@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
+import 'package:permission_handler/permission_handler.dart';
 
 import '../core/selectors.dart';
 import '../models/lead.dart';
@@ -29,15 +30,17 @@ class CsvExporter {
     for (final l in leads) {
       final key = (l.placeId + '|' + l.phone + '|' + l.emails).toLowerCase();
       if (!seen.add(key)) continue;
-      if (l.emails.isNotEmpty) {
-        l.emails = l.emails
+      // نسخة للتصدير فقط: build لا تعدّل بيانات المستخدم الأصلية.
+      final l2 = Lead()..copyFrom(l);
+      if (l2.emails.isNotEmpty) {
+        l2.emails = l2.emails
             .split(';')
             .map((e) => e.trim())
             .where((e) => e.isNotEmpty && emailRe.hasMatch(e))
             .take(3)
             .join('; ');
       }
-      final row = l.toCsvRow();
+      final row = l2.toCsvRow();
       final cells = <String>[];
       for (var i = 0; i < row.length; i++) {
         cells.add(i == phoneIdx
@@ -103,6 +106,11 @@ class CsvExporter {
       {bool phoneMark = true, String label = ''}) async {
     final csv = '\uFEFF${build(leads, phoneMark: phoneMark)}';
     final name = _name(label);
+
+    // أندرويد 9 وما قبله: الكتابة المباشرة تحتاج إذن التخزين.
+    try {
+      await Permission.storage.request();
+    } catch (_) {}
 
     if (Platform.isAndroid) {
       try {

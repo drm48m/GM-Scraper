@@ -144,7 +144,7 @@ class SettingsScreen extends StatelessWidget {
               SwitchListTile(
                 title: const Text('وضع سطح المكتب (دائم)'),
                 subtitle: const Text(
-                    'الافتراضي متصفح بشكل جوال لأنه أنسب لجهازك وأقل عرضة للحظر. فعّله فقط كحل أخير لو ما ظهرت نتائج على الجوال، وبعد ما تبعت تقرير التشخيص'),
+                    'الافتراضي: مفعّل — لأن تخطيط الجوال أحياناً ما يعرض قائمة النتائج أصلاً. تنبيه: هذا الوضع يرسل بصمة متصفح ويندوز (User-Agent) وليس بصمة جوالك'),
                 value: s.desktopBrowser,
                 onChanged: (v) {
                   s.desktopBrowser = v;
