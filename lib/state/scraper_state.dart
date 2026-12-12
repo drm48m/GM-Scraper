@@ -1,5 +1,4 @@
 /// إصدار التطبيق — يظهر بالتقرير والشاشة الرئيسية.
-const String kAppVersion = '1.4.0';
 
 import 'dart:convert';
 import 'dart:io';
@@ -10,6 +9,9 @@ import 'package:flutter_foreground_task/flutter_foreground_task.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
+
+/// إصدار التطبيق — يظهر بالتقرير والشاشة الرئيسية。
+const String kAppVersion = '1.4.0';
 
 import '../core/task_handler.dart';
 import '../core/text_utils.dart';
