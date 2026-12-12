@@ -170,7 +170,12 @@ class MapsClient {
     if (s.length < 2 || s.length > 90) return false;
     if (!RegExp(r'\p{L}', unicode: true).hasMatch(s)) return false;
     final low = s.toLowerCase();
-    if (low == 'null' || low == 'undefined') return false;
+    if (low == 'null' ||
+        low == 'undefined' ||
+        low == 'true' ||
+        low == 'false') {
+      return false;
+    }
     if (low.contains('http') || s.contains('@') || s.contains('ChIJ')) {
       return false;
     }
