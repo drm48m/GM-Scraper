@@ -107,7 +107,8 @@ void main() {
     expect(f?.url, 'https://facebook.com/clinic.noor');
     expect(classifySocialUrl('https://example.com'), isNull);
     expect(classifySocialUrl('https://box.com/x'), isNull);
-    expect(classifySocialUrl('https://wa.me/970598157136')?.field, 'skip');
+    // wa.me now keeps the number as a phone lead instead of dropping it.
+    expect(classifySocialUrl('https://wa.me/970598157136')?.field, 'phone');
     expect(classifySocialUrl('https://facebook.com')?.url, '');
   });
 
