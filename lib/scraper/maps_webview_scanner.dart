@@ -225,6 +225,9 @@ return JSON.stringify({url:location.href.slice(0,160),title:document.title,place
         supportZoom: true,
         mediaPlaybackRequiresUserGesture: true,
         transparentBackground: true,
+        allowFileAccess: false,
+        allowFileAccessFromFileURLs: false,
+        allowUniversalAccessFromFileURLs: false,
       ),
       initialUserScripts: UnmodifiableListView<UserScript>([
         UserScript(
@@ -316,6 +319,18 @@ return JSON.stringify({url:location.href.slice(0,160),title:document.title,place
         uri.host.isEmpty ||
         uri.userInfo.isNotEmpty) {
       return false;
+    }
+
+    // Known-good Google hosts: skip the DNS round-trip entirely.
+    final fastHost = uri.host.toLowerCase();
+    if (fastHost == 'google.com' ||
+        fastHost.endsWith('.google.com') ||
+        fastHost == 'gstatic.com' ||
+        fastHost.endsWith('.gstatic.com') ||
+        fastHost == 'googleapis.com' ||
+        fastHost.endsWith('.googleapis.com') ||
+        fastHost == 'ggpht.com') {
+      return true;
     }
 
     final host = uri.host.toLowerCase().replaceAll('[', '').replaceAll(']', '');
@@ -680,7 +695,7 @@ return JSON.stringify({url:location.href.slice(0,160),title:document.title,place
   /// Renders a normal website (JavaScript executed) and returns its HTML.
   Future<String?> renderSite(String url) async {
     if (!await _ensure()) return null;
-    if (!await _go(url, const Duration(seconds: 90))) return null;
+    if (!await _go(url, const Duration(seconds: 25))) return null;
     await Future.delayed(const Duration(milliseconds: 2500));
     for (var i = 0; i < 2; i++) {
       await _js('window.scrollBy(0, document.body.scrollHeight);');

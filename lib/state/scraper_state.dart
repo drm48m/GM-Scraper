@@ -49,7 +49,7 @@ class ScrapeSettings {
 
   /// Retry an area in the desktop layout on the same session (same device
   /// User-Agent, only the layout changes). Last resort before giving up.
-  bool desktopFallback = true;
+  bool desktopFallback = false;
 
   /// Adds an invisible right-to-left mark before phone numbers in the CSV so
   /// Excel/Sheets keep the "+" and leading zeros. Turn it off when the numbers
@@ -132,6 +132,7 @@ class ScraperState extends ChangeNotifier {
   bool _halted = false;
   bool _serviceHeld = false;
   bool _forceDesktop = false;
+  bool _desktopApplied = false;
   String _lastPushed = '';
   Future<void> _saveChain = Future.value();
   DateTime _lastSaveAt = DateTime.fromMillisecondsSinceEpoch(0);
@@ -232,6 +233,8 @@ class ScraperState extends ChangeNotifier {
     final maps = MapsClient();
     final scanner = SiteScanner();
     _noFeedStrikes = 0;
+    _forceDesktop = false;
+    _desktopApplied = false;
     final browser = MapsBrowser(desktop: settings.desktopBrowser);
     final siteBrowser = MapsBrowser(desktop: false);
 
@@ -268,7 +271,7 @@ class ScraperState extends ChangeNotifier {
 
     if (cancelled) {
       status = 'أُلغيت المهمة — يمكنك استئنافها لاحقاً';
-      await _saveJob('search', jobIndex);
+      await _saveJob(jobPhase, jobIndex);
     } else if (_halted) {
         // Always tell the user why the job stopped; a silent halt looks like
         // a crash.
@@ -521,9 +524,13 @@ class ScraperState extends ChangeNotifier {
   Future<SearchPage?> _searchWithRetry(MapsBrowser b, String url) async {
     // Bounded: a browser that keeps returning the block page must not loop
     // forever (each `_handleBlock` already waits 10-30 minutes).
-    for (var attempt = 0; attempt < 3 && !cancelled; attempt++) {
     // A desktop fallback that worked stays on for the rest of the job.
-    if (_forceDesktop) await b.restart(desktop: true);
+    // Restart once per job (not per attempt): each restart is a new session.
+    if (_forceDesktop && !_desktopApplied) {
+      _desktopApplied = true;
+      await b.restart(desktop: true);
+    }
+    for (var attempt = 0; attempt < 3 && !cancelled; attempt++) {
       final page = await b.searchPage(url, isCancelled: () => cancelled);
       if (page.status == 'blocked') {
         if (!await _handleBlock(b)) {
@@ -590,7 +597,6 @@ class ScraperState extends ChangeNotifier {
       // Every details page the browser loaded counts against the hourly
       // quota, even when the page could not be read: it was still a request
       // to Google, which is what the quota protects against.
-      _detailQuotaOk();
       if (!d.ok && settings.debugMode && _probesLeft > 0) {
         _probesLeft--;
         _debug('probe(details): ${await browser.probe()}\n');

@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:maps_lead_kit/core/selectors.dart';
 import 'package:maps_lead_kit/core/text_utils.dart';
 import 'package:maps_lead_kit/export/csv_exporter.dart';
 import 'package:maps_lead_kit/models/lead.dart';
@@ -173,4 +174,38 @@ void noFeedRegressionTests() {
     expect(points[1][1], points[2][1]);
     expect(points[2][0], greaterThan(points[1][0]));
   });
+
+
+group('parser fixtures', () {
+    // عينة HTML محفوظة (مختصرة) — تمثل صفحة نتائج بعد التغييرات.
+    const sampleHtml = '<div><a href="https://www.google.com/maps/place/Starbucks+Coffee/@25.2,55.3,17z">' +
+        '</a>' +
+        '<a href="https://evil.example/maps/place/Fake+Place/@1,2,3z"></a>' +
+        '<a href="https://www.google.com/maps/place/Al+Baik/data=!4m2!3m1!1s0x151d1b:0xabc"></a></div>';
+
+    test('HTML fixture keeps Google places and drops foreign hosts', () {
+      final leads = MapsClient().parseHtmlLinks(sampleHtml);
+      final names = leads.map((l) => l.title).toList();
+      expect(names, contains('Starbucks Coffee'));
+      expect(names, contains('Al Baik'));
+      expect(names.length, 2);
+    });
+
+    test('links fixture de-duplicates and rejects junk names', () {
+      const linksJson = '[{"href":"https://www.google.com/maps/place/A/@1,2,3z","aria":"Cafe A","card":"Cafe A\\n4.5"},' +
+          '{"href":"https://www.google.com/maps/place/A/@1,2,3z","aria":"Cafe A","card":""},' +
+          '{"href":"https://www.google.com/maps/place/X/@9,9,9z","aria":"true","card":""}]';
+      final leads = MapsClient().parseLinks(linksJson);
+      expect(leads.length, 1);
+      expect(leads.first.title, 'Cafe A');
+    });
+
+    test('arabic open/closed lines are never categories', () {
+      expect(isOpenClosedLine('مفتوح الآن'), isTrue);
+      expect(isOpenClosedLine('يغلق الساعة 11'), isTrue);
+      expect(isOpenClosedLine('Closed'), isTrue);
+      expect(isOpenClosedLine('Coffee shop'), isFalse);
+    });
+  });
+
 }

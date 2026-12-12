@@ -90,6 +90,16 @@ jobs:
             echo "patched: $f"
           done
 
+      - name: Ensure foreground service type (Android 14+)
+        run: |
+          for f in $(find /home/runner/.pub-cache/hosted/pub.dev -path "*flutter_foreground_task*/android/src/main/AndroidManifest.xml" 2>/dev/null); do
+            if ! grep -q 'foregroundServiceType' "$f"; then
+              sed -i 's#<service#<service android:foregroundServiceType="dataSync"#' "$f"
+              echo "patched service type: $f"
+            fi
+          done
+          grep -R "foregroundServiceType" /home/runner/.pub-cache/hosted/pub.dev/flutter_foreground_task*/android/src/main/AndroidManifest.xml || echo "WARNING: service type not found in plugin manifest"
+
       - name: Build APK (with retry)
         run: |
           for i in 1 2 3 4 5; do

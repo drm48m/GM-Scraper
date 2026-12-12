@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:dio/dio.dart';
 
+import '../core/selectors.dart';
 import '../models/lead.dart';
 
 /// Helpers around Google Maps: city geocoding, search URLs and parsing the
@@ -15,7 +16,7 @@ class MapsClient {
     headers: {
       // Nominatim's usage policy asks for an identifiable client; a browser UA
       // here would be dishonest and gets the IP blocked instead.
-      'User-Agent': 'GM-Scraper/1.3.2 (Flutter Android application)',
+      'User-Agent': 'GM-Scraper/1.3.5 (Flutter Android application)',
       'Accept-Language': 'en',
     },
   ));
@@ -213,9 +214,7 @@ class MapsClient {
       if (line.isEmpty || line == name) continue;
       final first = line[0];
       if (first.compareTo('0') >= 0 && first.compareTo('9') <= 0) continue;
-      if (line.contains('Open') || line.contains('Closes') || line.contains('Closed')) {
-        continue;
-      }
+      if (isOpenClosedLine(line)) continue;
       if (line.contains('·') || line.length > 40) {
         final part = line.split('·').first.trim();
         if (part.isNotEmpty && part.length <= 40) return part;

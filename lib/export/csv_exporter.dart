@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 
+import '../core/selectors.dart';
 import '../models/lead.dart';
 
 /// Writes the CSV to the public Downloads folder.
@@ -23,7 +24,19 @@ class CsvExporter {
     final buf = StringBuffer();
     buf.writeln(Lead.csvHeaders.map(_quote).join(','));
     final phoneIdx = Lead.csvHeaders.indexOf('phone');
+    final seen = <String>{};
+    final emailRe = RegExp(kEmailPattern);
     for (final l in leads) {
+      final key = (l.placeId + '|' + l.phone + '|' + l.emails).toLowerCase();
+      if (!seen.add(key)) continue;
+      if (l.emails.isNotEmpty) {
+        l.emails = l.emails
+            .split(';')
+            .map((e) => e.trim())
+            .where((e) => e.isNotEmpty && emailRe.hasMatch(e))
+            .take(3)
+            .join('; ');
+      }
       final row = l.toCsvRow();
       final cells = <String>[];
       for (var i = 0; i < row.length; i++) {
@@ -34,6 +47,15 @@ class CsvExporter {
       buf.writeln(cells.join(','));
     }
     return buf.toString();
+  }
+
+  static String _name(String label) {
+    final safe = label
+        .trim()
+        .replaceAll(RegExp(r'[^A-Za-z0-9\u0600-\u06FF]+'), '_')
+        .replaceAll(RegExp(r'_+'), '_');
+    final stamp = DateTime.now().millisecondsSinceEpoch.toString();
+    return 'leads_' + (safe.isEmpty ? 'results' : safe) + '_' + stamp + '.csv';
   }
 
   static String _quote(String v) => '"${v.replaceAll('"', '""')}"';
@@ -66,20 +88,21 @@ class CsvExporter {
   /// return a `content://` URI (MediaStore) which the share sheet cannot open
   /// as a file, and sharing should not drop another copy into Downloads.
   static Future<String> saveForShare(List<Lead> leads,
-      {bool phoneMark = true}) async {
+      {bool phoneMark = true, String label = ''}) async {
     final csv = '\uFEFF${build(leads, phoneMark: phoneMark)}';
     final dir = await getTemporaryDirectory();
     final f = File(
-        '${dir.path}/leads_${DateTime.now().millisecondsSinceEpoch}.csv');
+        '${dir.path}/' + _name(label));
     await f.writeAsString(csv, flush: true);
     return f.path;
   }
 
   /// Saves the CSV and returns the location (a `content://` URI on Android
   /// 10+, a file path on older devices).
-  static Future<String> save(List<Lead> leads, {bool phoneMark = true}) async {
+  static Future<String> save(List<Lead> leads,
+      {bool phoneMark = true, String label = ''}) async {
     final csv = '\uFEFF${build(leads, phoneMark: phoneMark)}';
-    final name = 'leads_${DateTime.now().millisecondsSinceEpoch}.csv';
+    final name = _name(label);
 
     if (Platform.isAndroid) {
       try {
