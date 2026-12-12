@@ -240,6 +240,21 @@ group('parser fixtures', () {
     });
 
 
+    test('lite map payload yields leads from feature ids', () {
+      const html =
+          'x[[["0x151d1b123:0xabc456","Cafe A",null,null],'
+          '["0x151d1b999:0xdef789","Gym B"]]]y';
+      final json = MapsClient().liteLinksFromHtml(html);
+      expect(json.contains('Cafe A'), isTrue);
+      expect(json.contains('Gym B'), isTrue);
+      expect(json.contains('0x151d1b123:0xabc456'), isTrue);
+    });
+
+    test('clean query removes invisible direction controls', () {
+      final q = stripInvisible('a\u202Db\u200Ec\u202A');
+      expect(q, 'abc');
+    });
+
     test('lead round trip keeps email confidence and source', () {
       final l = Lead(title: 'A', emailConfidence: 90, emailSource: 'site.com');
       final back = Lead.fromJson(l.toJson());
