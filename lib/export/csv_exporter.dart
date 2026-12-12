@@ -31,7 +31,8 @@ class CsvExporter {
       final key = (l.placeId + '|' + l.phone + '|' + l.emails).toLowerCase();
       if (!seen.add(key)) continue;
       // نسخة للتصدير فقط: build لا تعدّل بيانات المستخدم الأصلية.
-      final l2 = Lead()..copyFrom(l);
+      // نسخة كاملة للتصدير (copyFrom دالة دمج ولا تنسخ كل الحقول).
+      final l2 = Lead.fromJson(l.toJson());
       if (l2.emails.isNotEmpty) {
         l2.emails = l2.emails
             .split(';')
