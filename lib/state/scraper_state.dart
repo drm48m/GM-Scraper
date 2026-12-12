@@ -47,8 +47,8 @@ class ScrapeSettings {
   /// 'twice' = two retries, 'skip' = move to the next area, 'stop' = halt.
   String noFeedAction = 'twice';
 
-  /// Retry an area in the desktop layout on the same session (same device
-  /// User-Agent, only the layout changes). Last resort before giving up.
+  /// آخر حل: إعادة المنطقة بتخطيط سطح المكتب. تنبيه: هذا يغيّر بصمة
+  /// المتصفح أيضاً (User-Agent ويندوز) — خيار صريح للمستخدم، مو تلقائي.
   bool desktopFallback = false;
 
   /// Adds an invisible right-to-left mark before phone numbers in the CSV so
@@ -215,6 +215,16 @@ class ScraperState extends ChangeNotifier {
     jobQuery = query.trim();
     jobCity = city.trim();
     jobGrid = grid;
+    // أمان: مهمة غير مكتملة بنفس البحث تُكمَّل — لا تُمسح أبداً.
+    if (startPhase == 'search' &&
+        startIndex == 0 &&
+        jobPhase != 'done' &&
+        jobQuery == query.trim() &&
+        jobCity == city.trim() &&
+        leads.isNotEmpty) {
+      startPhase = jobPhase;
+      startIndex = jobIndex;
+    }
     if (startPhase == 'search' && startIndex == 0) {
       debugReport = '';
       lastPageType = '';
@@ -604,7 +614,13 @@ class ScraperState extends ChangeNotifier {
       if (d.ok) {
         _blockStrikes = 0;
         _applyDetails(l, d);
-        l.detailsDone = true;
+        // صفحة فاضية (بطيئة أو غير مكتملة) لا تُعلّم "تم": ستُعاد لاحقاً.
+        final anyField = l.phone.isNotEmpty ||
+            l.website.isNotEmpty ||
+            l.address.isNotEmpty ||
+            l.rating.isNotEmpty ||
+            l.category.isNotEmpty;
+        l.detailsDone = anyField;
         l.updateScore();
       }
       k++;
@@ -748,7 +764,7 @@ class ScraperState extends ChangeNotifier {
       if (left <= Duration.zero) return true;
       // Update the label once per second: 500ms tick with a 30-minute wait
       // used to rebuild the UI 3600 times.
-      if (label != null && left.inSeconds != lastSec) {
+      if (label != null && (lastSec < 0 || (lastSec - left.inSeconds) >= 30)) {
         lastSec = left.inSeconds;
         status = '$label ${_fmt(left)}';
         _notify();
@@ -1045,7 +1061,10 @@ class ScraperState extends ChangeNotifier {
       scheme = 'http://';
       v = v.substring(7);
     }
-    v = v.split('/').first.split('?').first.split('#').first;
+    v = v.split('?').first.split('#').first;
+    while (v.endsWith('/')) {
+      v = v.substring(0, v.length - 1);
+    }
     if (v.isEmpty) return '';
     return '$scheme$v';
   }

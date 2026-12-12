@@ -42,6 +42,15 @@ String stripLabel(String s) {
   return t;
 }
 
+bool _isTechnicalSocialPath(String path) {
+  final p = path.toLowerCase();
+  return p.contains('2008/fbml') ||
+      p.contains('/plugins/') ||
+      p.contains('/sharer/') ||
+      p.contains('/intent/') ||
+      p.contains('/tr?');
+}
+
 class SocialMatch {
   /// facebook | instagram | tiktok | linkedin | youtube | x | skip
   final String field;
@@ -62,7 +71,7 @@ const Map<String, String> _socialHosts = {
   'youtu.be': 'youtube',
   'x.com': 'x',
   'twitter.com': 'x',
-  'wa.me': 'skip',
+  'wa.me': 'whatsapp',
   'whatsapp.com': 'skip',
   't.me': 'skip',
 };
@@ -90,8 +99,16 @@ SocialMatch? classifySocialUrl(String raw) {
   }
   if (key == null) return null;
   final field = _socialHosts[key]!;
-  if (field == 'skip') return const SocialMatch('skip', '');
+  if (field == 'skip' || field == 'whatsapp') {
+    if (_isTechnicalSocialPath(u.path)) return const SocialMatch('skip', '');
+    if (field == 'whatsapp') {
+      final digits = u.path.replaceAll(RegExp(r'[^0-9]'), '');
+      if (digits.length >= 7) return SocialMatch('phone', '+' + digits);
+    }
+    return const SocialMatch('skip', '');
+  }
   var path = u.path;
+  if (_isTechnicalSocialPath(path)) return const SocialMatch('skip', '');
   while (path.endsWith('/')) {
     path = path.substring(0, path.length - 1);
   }

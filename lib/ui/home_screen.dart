@@ -94,6 +94,29 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       );
       return;
     }
+    if (state.canResume &&
+        (state.jobQuery != _queryCtrl.text.trim() ||
+            state.jobCity != _cityCtrl.text.trim())) {
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('في مهمة غير مكتملة'),
+          content: const Text(
+              'بدء بحث جديد سيحل محل المهمة المحفوظة. استمر؟ (للاستئناف اضغط إلغاء ثم زر الاستئناف)'),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('إلغاء'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('ابدأ جديداً'),
+            ),
+          ],
+        ),
+      );
+      if (ok != true) return;
+    }
     FocusScope.of(context).unfocus();
     await state.run(_queryCtrl.text, _cityCtrl.text, grid: _grid);
     if (!mounted) return;

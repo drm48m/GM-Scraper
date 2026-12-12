@@ -44,7 +44,9 @@ class PlaceDetails {
 /// It is used to load Google Maps pages and, with a second instance, to render
 /// JavaScript-heavy business websites.
 ///
-  /// Fingerprint rule (important): the User-Agent must match the real device.
+  /// Fingerprint rule: the default is the device's own WebView User-Agent.
+  // The desktop option (opt-in) sends a Windows Chrome UA — a deliberate,
+  // user-chosen fallback, not a silent switch.
   /// A desktop UA running inside an Android WebView is a hard contradiction
   /// (touch screen + mobile GPU + Windows UA) and is one of the strongest bot
   /// signals Google uses. So [desktop] is false by default and, when false, we
@@ -586,8 +588,11 @@ return JSON.stringify({url:location.href.slice(0,160),title:document.title,place
       await captureVisibleLinks();
 
       final end = await _js(
-          "(function(){$_feedFn $_feedFnWide var f=gmFeedW();var t=(f||document.body).innerText||'';return (t.indexOf(\"You've reached the end\")>=0||t.indexOf('نهاية القائمة')>=0||t.indexOf('وصلت إلى النهاية')>=0)?'1':'0';})()");
+          "(function(){$_feedFn $_feedFnWide var f=gmFeedW();var t=(f||document.body).innerText||'';return (t.indexOf(\"reached the end\")>=0||t.indexOf('نهاية القائمة')>=0||t.indexOf('وصلت إلى النهاية')>=0)?'1':'0';})()");
       if (end == '1') break;
+      final atBottom = await _js(
+          "(function(){$_feedFn $_feedFnWide var f=gmFeedW();if(!f)return '1';return (f.scrollTop+f.clientHeight>=f.scrollHeight-8)?'1':'0';})()");
+      if (atBottom == '1' && stableRounds >= 2) break;
 
       if (collected.length == lastUniqueCount) {
         stableRounds++;

@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:dio/dio.dart';
 
+import '../core/selectors.dart';
 import '../models/lead.dart';
 
 /// Reads a business website and extracts emails and social links.
@@ -193,9 +194,7 @@ class SiteScanner {
   bool _isOkEmail(String e) {
     if (e.length < 6 || e.length > 80) return false;
     if (!e.contains('@')) return false;
-    for (final j in _junkEmail) {
-      if (e.contains(j)) return false;
-    }
+    if (isJunkEmail(e)) return false;
     final tld = e.split('.').last;
     if (_badTlds.contains(tld)) return false;
     return true;
@@ -213,10 +212,11 @@ class SiteScanner {
   }
 
   bool _isTemplateLink(String s) {
+    if (isTemplateLink(s)) return true;
     final l = s.toLowerCase();
     const bad = [
-      'wix.com', 'wordpress', 'squarespace', 'shopify', 'template', 'theme',
-      'yourpage', 'yourname', 'username', 'example', 'author', 'developer',
+      'wix.com', 'wordpress', 'squarespace', 'shopify', 'yourpage',
+      'yourname', 'username', 'example',
     ];
     for (final b in bad) {
       if (l.contains(b)) return true;

@@ -82,3 +82,55 @@ bool isTemplateLink(String s) {
   }
   return false;
 }
+
+
+/// Junk e-mail tokens. Tokens with a dot are matched against the e-mail
+/// domain with dot-boundaries (so info@mydomain.com survives 'domain.com'),
+/// dotted tokens starting with a dot are substrings ('.png'), and plain
+/// tokens are substrings anywhere ('no-reply').
+const List<String> kJunkEmailTokens = [
+  'example.com',
+  'domain.com',
+  'sentry',
+  'wixpress',
+  'schema.org',
+  'godaddy',
+  '.png',
+  '.jpg',
+  '.jpeg',
+  '.webp',
+  '.gif',
+  '.svg',
+  '@2x',
+  'no-reply',
+  'noreply',
+  'protection',
+];
+
+bool isJunkEmail(String e) {
+  for (final j in kJunkEmailTokens) {
+    final d = j.toLowerCase();
+    if (d.startsWith('.')) {
+      if (e.contains(d)) return true;
+    } else if (d.contains('.')) {
+      final host = e.split('@').last.toLowerCase();
+      if (host == d || host.endsWith('.' + d)) return true;
+    } else if (e.contains(d)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/// Technical Facebook paths (social plugins, sharer) are never the
+/// company's own page.
+bool isTechnicalSocialPath(String path) {
+  final p = path.toLowerCase();
+  return p.contains('2008/fbml') ||
+      p.contains('/plugins/') ||
+      p.contains('/sharer/') ||
+      p.contains('/intent/') ||
+      p.contains('/tr?') ||
+      p == '/facebook' ||
+      p == '/home.php';
+}

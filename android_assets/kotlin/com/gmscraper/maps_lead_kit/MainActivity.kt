@@ -54,10 +54,19 @@ class MainActivity : FlutterActivity() {
         val uri: Uri = resolver.insert(
             MediaStore.Downloads.EXTERNAL_CONTENT_URI, values
         ) ?: return null
-        resolver.openOutputStream(uri)?.use { out ->
-            out.write(content.toByteArray(Charsets.UTF_8))
-            out.flush()
-        } ?: return null
+        try {
+            resolver.openOutputStream(uri)?.use { out ->
+                out.write(content.toByteArray(Charsets.UTF_8))
+                out.flush()
+            } ?: run {
+                // فشلت الكتابة: احذف الملف المعلّق حتى لا يبقى غير مرئي.
+                resolver.delete(uri, null, null)
+                return null
+            }
+        } catch (e: Exception) {
+            resolver.delete(uri, null, null)
+            return null
+        }
         values.clear()
         values.put(MediaStore.Downloads.IS_PENDING, 0)
         resolver.update(uri, values, null, null)

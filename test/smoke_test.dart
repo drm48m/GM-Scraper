@@ -208,4 +208,20 @@ group('parser fixtures', () {
     });
   });
 
+
+    test('junk email filter keeps real domains', () {
+      expect(isJunkEmail('info@mydomain.com'), isFalse);
+      expect(isJunkEmail('x@example.com'), isTrue);
+      expect(isJunkEmail('a@b.example.com'), isTrue);
+      expect(isJunkEmail('img@x.png'), isTrue);
+      expect(isJunkEmail('office@sentry.io'), isTrue);
+    });
+
+    test('technical facebook paths are skipped and wa.me yields a phone', () {
+      expect(classifySocialUrl('facebook.com/2008/fbml')?.field, 'skip');
+      final wa = classifySocialUrl('wa.me/970591234567');
+      expect(wa?.field, 'phone');
+      expect(wa?.url, '+970591234567');
+    });
+
 }
