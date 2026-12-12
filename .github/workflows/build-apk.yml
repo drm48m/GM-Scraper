@@ -78,7 +78,14 @@ jobs:
         run: flutter pub get
 
       - name: Analyze (errors fail the build; infos and warnings do not)
-        run: flutter analyze --no-fatal-infos --no-fatal-warnings
+        run: |
+          set +e
+          flutter analyze --no-fatal-infos --no-fatal-warnings > analyze_out.txt 2>&1
+          cat analyze_out.txt
+          grep -E "^ *error •" analyze_out.txt | head -20 | while IFS= read -r line; do
+            echo "::error title=analyzer::$line"
+          done
+          if grep -qE "^ *error •" analyze_out.txt; then exit 1; fi
 
       - name: Unit tests
         run: flutter test
