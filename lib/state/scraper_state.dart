@@ -1,3 +1,6 @@
+/// إصدار التطبيق — يظهر بالتقرير والشاشة الرئيسية.
+const String kAppVersion = '1.4.0';
+
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
@@ -238,6 +241,13 @@ class ScraperState extends ChangeNotifier {
       lastPageType = '';
       leads.clear();
     }
+    if (settings.debugMode) {
+      _debug('GM Scraper v' +
+          kAppVersion +
+          ' | ' +
+          DateTime.now().toString() +
+          '\n');
+    }
     progress = 0.02;
     phaseLabel = 'تحضير';
     status = 'تحديد موقع المدينة...';
@@ -415,6 +425,7 @@ class ScraperState extends ChangeNotifier {
       final pt = points[p];
       final url = MapsClient.buildSearchUrl(searchQuery,
           lat: pt?[0], lng: pt?[1], hl: settings.language);
+      if (settings.debugMode) _debug('url: ' + url + '\n');
       var page = await _searchWithRetry(browser, url);
       if (page == null) break;
 
