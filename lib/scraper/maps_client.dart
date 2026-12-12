@@ -185,6 +185,8 @@ class MapsClient {
       var name = '';
       for (final nm in nameRe.allMatches(text.substring(start, end))) {
         final cand = nm.group(1)!;
+        // لا تقبل معرف الميزة أو نصوص الروابط كاسم.
+        if (cand.contains(':') || cand.startsWith('0x')) continue;
         if (_isRealName(cand) && !_looksLikeCssClass(cand)) {
           name = cand;
           break;
