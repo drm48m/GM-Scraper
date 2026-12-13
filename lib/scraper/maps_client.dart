@@ -190,7 +190,10 @@ class MapsClient {
         // لا تقبل معرف الميزة أو النصوص الشبيهة بالروابط كاسم.
         if (cand.contains(':') || cand.startsWith('0x')) continue;
         if (!_isRealName(cand) || _looksLikeCssClass(cand)) continue;
-        final dist = ((start + nm.start) - m.start).abs();
+        // الاسم يأتي بعد الـ fid مباشرة في حمولة جوجل؛ فضّل ما بعده
+        // (والمرشح السابق يُعاقَب حتى لا يُنسب اسم الـ fid السابق).
+        final pos = start + nm.start;
+        final dist = pos >= m.end ? pos - m.end : (m.start - pos) + 100000;
         if (dist < bestDist) {
           bestDist = dist;
           name = cand;
