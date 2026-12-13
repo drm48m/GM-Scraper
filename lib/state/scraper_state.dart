@@ -17,7 +17,7 @@ import '../scraper/site_scanner.dart';
 import 'place_cache.dart';
 
 /// إصدار التطبيق — يظهر بالتقرير والشاشة الرئيسية。
-const String kAppVersion = '1.4.2';
+const String kAppVersion = '1.4.4';
 
 class ScrapeSettings {
   // الحماية من الحظر
