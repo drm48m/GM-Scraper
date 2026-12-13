@@ -906,10 +906,6 @@ return JSON.stringify({url:location.href.slice(0,160),title:document.title,place
         "(function(){try{var st=window.APP_INITIALIZATION_STATE;if(!st)return '';var s='';try{s=JSON.stringify(st);}catch(e){s=''+st;}return s.slice(0,200000);}catch(e){return '';}})()");
   }
 
-''';''';
-
-''';''';
-
 
 
   /// Waits until the results are readable: place links in the page (and, when
