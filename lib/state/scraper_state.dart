@@ -17,7 +17,7 @@ import '../scraper/site_scanner.dart';
 import 'place_cache.dart';
 
 /// إصدار التطبيق — يظهر بالتقرير والشاشة الرئيسية。
-const String kAppVersion = '1.4.0';
+const String kAppVersion = '1.4.2';
 
 class ScrapeSettings {
   // الحماية من الحظر
@@ -47,11 +47,11 @@ class ScrapeSettings {
   /// What to do when the results list does not render for an area:
   /// 'once' = wait and retry the same area once (previous behaviour),
   /// 'twice' = two retries, 'skip' = move to the next area, 'stop' = halt.
-  String noFeedAction = 'twice';
+  String noFeedAction = 'once';
 
   /// آخر حل: إعادة المنطقة بتخطيط سطح المكتب. تنبيه: هذا يغيّر بصمة
   /// المتصفح أيضاً (User-Agent ويندوز) — خيار صريح للمستخدم، مو تلقائي.
-  bool desktopFallback = true;
+  bool desktopFallback = false;
 
   /// Adds an invisible right-to-left mark before phone numbers in the CSV so
   /// Excel/Sheets keep the "+" and leading zeros. Turn it off when the numbers
@@ -77,13 +77,13 @@ class ScrapeSettings {
       language = p.getString('language') ?? language;
       gridOrder = p.getString('gridOrder') ?? gridOrder;
       noFeedAction = p.getString('noFeedAction') ?? noFeedAction;
-      desktopFallback = p.getBool('desktopFallback') ?? desktopFallback;
+      desktopFallback = p.getBool('desktopFallbackV2') ?? desktopFallback;
       csvPhoneMark = p.getBool('csvPhoneMark') ?? csvPhoneMark;
       phoneCountryCode = p.getString('phoneCountryCode') ?? phoneCountryCode;
       if (delayMaxMs < delayMinMs) delayMaxMs = delayMinMs;
       if (gridOrder != 'random') gridOrder = 'snake';
       if (!const ['once', 'twice', 'skip', 'stop'].contains(noFeedAction)) {
-        noFeedAction = 'twice';
+        noFeedAction = 'once';
       }
     } catch (_) {}
   }
@@ -104,7 +104,7 @@ class ScrapeSettings {
       await p.setString('language', language);
       await p.setString('gridOrder', gridOrder);
       await p.setString('noFeedAction', noFeedAction);
-      await p.setBool('desktopFallback', desktopFallback);
+      await p.setBool('desktopFallbackV2', desktopFallback);
       await p.setBool('csvPhoneMark', csvPhoneMark);
       await p.setString('phoneCountryCode', phoneCountryCode);
     } catch (_) {}
@@ -450,8 +450,10 @@ class ScraperState extends ChangeNotifier {
         if (settings.debugMode) {
           _debug('no-feed — إعادة المحاولة ${r + 1} من $maxNoFeedRetries بعد انتظار\n');
         }
-        final waited = await _sleep(Duration(seconds: 20 + _rng.nextInt(11)),
-            label: 'ما ظهرت قائمة النتائج — إعادة المحاولة بعد');
+        // The failure is deterministic (same page, same layout), so a long
+        // wait does not help: a short pause, then a fresh load of the page.
+        final waited = await _sleep(Duration(seconds: 4 + _rng.nextInt(5)),
+            label: 'ما ظهرت قائمة النتائج — إعادة تحميل الصفحة بعد');
         _log('🔄 إعادة محاولة — انتظار ثم إعادة الجلب');
         if (!waited) break;
         page = _usable(await _searchWithRetry(browser, url,
@@ -485,7 +487,8 @@ class ScraperState extends ChangeNotifier {
           settings.debugMode &&
           _probesLeft > 0) {
         _probesLeft--;
-        _debug('probe(search): ${await browser.probe()}\n');
+        _debug('trace: ${browser.searchTrace}\n');
+        _debug('probe(search): ${browser.lastProbe.isNotEmpty ? browser.lastProbe : await browser.probe()}\n');
       }
       if (page.status == 'no-feed') {
         _noFeedStrikes++;
@@ -493,9 +496,7 @@ class ScraperState extends ChangeNotifier {
         // found yet, or when it happens twice in a row.
         final giveUp = leads.isEmpty || _noFeedStrikes >= 2;
         if (settings.noFeedAction == 'stop' && giveUp) {
-          lastError = settings.desktopBrowser
-              ? 'ما ظهرت قائمة النتائج (وضع سطح المكتب) — ابعت تقرير التشخيص من الإعدادات > متقدم'
-              : 'ما ظهرت قائمة النتائج على الجوال بعد كل المحاولات — ابعت تقرير التشخيص (الإعدادات > متقدم) لتعديل القراءة';
+          lastError = _noFeedMessage(browser);
           status = 'توقف: ما ظهرت قائمة النتائج';
           _halted = true;
           break;
@@ -511,9 +512,7 @@ class ScraperState extends ChangeNotifier {
           continue;
         }
         if (giveUp) {
-          lastError = settings.desktopBrowser
-              ? 'ما ظهرت قائمة النتائج (وضع سطح المكتب) — ابعت تقرير التشخيص من الإعدادات > متقدم'
-              : 'ما ظهرت قائمة النتائج على الجوال بعد كل المحاولات — ابعت تقرير التشخيص (الإعدادات > متقدم) لتعديل القراءة';
+          lastError = _noFeedMessage(browser);
           status = 'توقف: ما ظهرت قائمة النتائج';
           _halted = true;
           break;
@@ -566,6 +565,24 @@ class ScraperState extends ChangeNotifier {
       _notify();
       if (!await _afterGooglePage()) break;
     }
+  }
+
+  /// Error text for "the results list did not appear", with the reason taken
+  /// from what the browser actually did (see MapsBrowser.searchTrace).
+  String _noFeedMessage(MapsBrowser b) {
+    final t = b.searchTrace;
+    var why = '';
+    if (t.contains('covered')) {
+      why = 'نافذة أو طبقة من جوجل بتغطي زر "عرض القائمة"';
+    } else if (t.contains('after-click:no-links')) {
+      why = 'انضغط زر "عرض القائمة" بس ما ظهرت أماكن';
+    } else if (t.contains('open-list#1:none')) {
+      why = 'زر "عرض القائمة" ما انلقى بالصفحة';
+    }
+    final mode = settings.desktopBrowser ? 'وضع سطح المكتب' : 'الجوال';
+    return 'ما ظهرت قائمة النتائج ($mode)' +
+        (why.isEmpty ? '' : ' — $why') +
+        ' — ابعت تقرير التشخيص من الإعدادات > متقدم';
   }
 
   Future<SearchPage?> _searchWithRetry(MapsBrowser b, String url,
