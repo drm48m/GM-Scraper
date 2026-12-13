@@ -93,28 +93,6 @@ class MapsClient {
     return m == null ? '' : m.group(0)!.replaceAll(RegExp(r'\s'), '');
   }
 
-  /// يقرأ نص بطاقة قائمة الجوال (اسم/تقييم/تصنيف/عنوان/هاتف) ويحوّلها
-  /// لعنصر رابط جاهز للتجميع. البطاقة بلا href — نبني رابط بحث بالاسم.
-  Map<String, String>? parseCardText(String text) {
-    final lines = text
-        .split('\n')
-        .map((l) => l.trim())
-        .where((l) => l.isNotEmpty)
-        .toList();
-    if (lines.isEmpty) return null;
-    final name = lines.first;
-    if (!_isRealName(name)) return null;
-    final rt = RegExp(r'(\d\.\d)\s*\(([\d,]+)\)').firstMatch(text);
-    return {
-      'href': 'https://www.google.com/maps/search/' + Uri.encodeComponent(name),
-      'aria': name,
-      'card': text,
-      'phone': _phoneFromText(text),
-      'rating': rt == null ? '' : (rt.group(1) ?? ''),
-      'reviews': rt == null ? '' : (rt.group(2) ?? '').replaceAll(',', ''),
-    };
-  }
-
   List<Lead> parseLinks(String linksJson) {
     dynamic decoded;
     try {
@@ -128,8 +106,8 @@ class MapsClient {
       if (item is! Map) continue;
       final href = (item['href'] ?? '').toString().trim();
       final uri = Uri.tryParse(href);
-      // روابط الأماكن + روابط البحث بالاسم (بطاقة قائمة الجوال بلا
-      // href — نبني لها رابط بحث يُغذّي مرحلة التفاصيل لاحقاً).
+      // روابط الأماكن + روابط البحث الآتية من liteLinksFromHtml (مسارا
+      // الاعتماد state وlite) — مقبولة أيضاً.
       if (uri == null ||
           uri.scheme != 'https' ||
           uri.userInfo.isNotEmpty ||
