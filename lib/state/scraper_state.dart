@@ -17,7 +17,7 @@ import '../scraper/site_scanner.dart';
 import 'place_cache.dart';
 
 /// إصدار التطبيق — يظهر بالتقرير والشاشة الرئيسية。
-const String kAppVersion = '1.4.4';
+const String kAppVersion = '1.5.0';
 
 class ScrapeSettings {
   // الحماية من الحظر
@@ -33,7 +33,6 @@ class ScrapeSettings {
 
   // متقدم
   bool deepScan = true;
-  bool desktopBrowser = false; // الافتراضي: متصفح بشكل جوال (بصمة مطابقة للجهاز)
   bool debugMode = true;
 
   /// 'auto' | 'ar' | 'en' | '' — passed to Google as `hl`. Empty means the
@@ -49,9 +48,6 @@ class ScrapeSettings {
   /// 'twice' = two retries, 'skip' = move to the next area, 'stop' = halt.
   String noFeedAction = 'once';
 
-  /// آخر حل: إعادة المنطقة بتخطيط سطح المكتب. تنبيه: هذا يغيّر بصمة
-  /// المتصفح أيضاً (User-Agent ويندوز) — خيار صريح للمستخدم، مو تلقائي.
-  bool desktopFallback = false;
 
   /// Adds an invisible right-to-left mark before phone numbers in the CSV so
   /// Excel/Sheets keep the "+" and leading zeros. Turn it off when the numbers
@@ -72,12 +68,10 @@ class ScrapeSettings {
       scanSites = p.getBool('scanSites') ?? scanSites;
       withSocials = p.getBool('withSocials') ?? withSocials;
       deepScan = p.getBool('deepScan') ?? deepScan;
-      desktopBrowser = p.getBool('desktopBrowser') ?? desktopBrowser;
       debugMode = p.getBool('debugMode') ?? debugMode;
       language = p.getString('language') ?? language;
       gridOrder = p.getString('gridOrder') ?? gridOrder;
       noFeedAction = p.getString('noFeedAction') ?? noFeedAction;
-      desktopFallback = p.getBool('desktopFallbackV2') ?? desktopFallback;
       csvPhoneMark = p.getBool('csvPhoneMark') ?? csvPhoneMark;
       phoneCountryCode = p.getString('phoneCountryCode') ?? phoneCountryCode;
       if (delayMaxMs < delayMinMs) delayMaxMs = delayMinMs;
@@ -99,12 +93,10 @@ class ScrapeSettings {
       await p.setBool('scanSites', scanSites);
       await p.setBool('withSocials', withSocials);
       await p.setBool('deepScan', deepScan);
-      await p.setBool('desktopBrowser', desktopBrowser);
       await p.setBool('debugMode', debugMode);
       await p.setString('language', language);
       await p.setString('gridOrder', gridOrder);
       await p.setString('noFeedAction', noFeedAction);
-      await p.setBool('desktopFallbackV2', desktopFallback);
       await p.setBool('csvPhoneMark', csvPhoneMark);
       await p.setString('phoneCountryCode', phoneCountryCode);
     } catch (_) {}
@@ -138,8 +130,6 @@ class ScraperState extends ChangeNotifier {
   int _probesLeft = 3;
   bool _halted = false;
   bool _serviceHeld = false;
-  bool _forceDesktop = false;
-  bool _desktopApplied = false;
   String _lastPushed = '';
   Future<void> _saveChain = Future.value();
   DateTime _lastSaveAt = DateTime.fromMillisecondsSinceEpoch(0);
@@ -266,9 +256,7 @@ class ScraperState extends ChangeNotifier {
     final maps = MapsClient();
     final scanner = SiteScanner();
     _noFeedStrikes = 0;
-    _forceDesktop = false;
-    _desktopApplied = false;
-    final browser = MapsBrowser(desktop: settings.desktopBrowser);
+    final browser = MapsBrowser(desktop: true);
     final siteBrowser = MapsBrowser(desktop: false);
 
     try {
@@ -461,27 +449,6 @@ class ScraperState extends ChangeNotifier {
       }
       if (page == null) break;
 
-      // Last resort: same session, same device User-Agent, desktop layout.
-      // Kept on the same browser so the Google session (cookies) is kept.
-      if (page.status == 'no-feed' &&
-          settings.desktopFallback &&
-          !settings.desktopBrowser) {
-        if (settings.debugMode) {
-          _debug('no-feed — محاولة أخيرة بتخطيط سطح المكتب (نفس الجلسة)\n');
-        _log('🖥️ محاولة أخيرة بتخطيط سطح المكتب');
-        }
-        if (await browser.restart(desktop: true)) {
-          final again = await _searchWithRetry(browser, url);
-          if (again != null && again.status == 'ok') {
-            page = again;
-            _debug('نجح تخطيط سطح المكتب — أُبقي عليه لبقية المهمة\n');
-            // Keep the desktop layout for the rest of the run: details pages
-            // use the same markup the desktop selectors expect.
-            _forceDesktop = true;
-          }
-        }
-      }
-
       lastPageType = page.status;
       if ((page.status == 'no-feed' || page.status == 'no-data') &&
           settings.debugMode &&
@@ -579,8 +546,7 @@ class ScraperState extends ChangeNotifier {
     } else if (t.contains('open-list#1:none')) {
       why = 'زر "عرض القائمة" ما انلقى بالصفحة';
     }
-    final mode = settings.desktopBrowser ? 'وضع سطح المكتب' : 'الجوال';
-    return 'ما ظهرت قائمة النتائج ($mode)' +
+    return 'ما ظهرت قائمة النتائج (سطح المكتب)' +
         (why.isEmpty ? '' : ' — $why') +
         ' — ابعت تقرير التشخيص من الإعدادات > متقدم';
   }
@@ -589,12 +555,6 @@ class ScraperState extends ChangeNotifier {
       {String liteQuery = ''}) async {
     // Bounded: a browser that keeps returning the block page must not loop
     // forever (each `_handleBlock` already waits 10-30 minutes).
-    // A desktop fallback that worked stays on for the rest of the job.
-    // Restart once per job (not per attempt): each restart is a new session.
-    if (_forceDesktop && !_desktopApplied) {
-      _desktopApplied = true;
-      await b.restart(desktop: true);
-    }
     for (var attempt = 0; attempt < 3 && !cancelled; attempt++) {
       final page = await b.searchPage(url,
           isCancelled: () => cancelled, liteQuery: liteQuery);
