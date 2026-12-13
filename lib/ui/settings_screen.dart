@@ -141,28 +141,6 @@ class SettingsScreen extends StatelessWidget {
                   persist();
                 },
               ),
-              SwitchListTile(
-                title: const Text('وضع سطح المكتب (دائم)'),
-                subtitle: const Text(
-                    'الافتراضي: مفعّل — لأن تخطيط الجوال أحياناً ما يعرض قائمة النتائج أصلاً. تنبيه: هذا الوضع يرسل بصمة متصفح ويندوز (User-Agent) وليس بصمة جوالك'),
-                value: s.desktopBrowser,
-                onChanged: (v) {
-                  s.desktopBrowser = v;
-                  changed();
-                  persist();
-                },
-              ),
-              SwitchListTile(
-                title: const Text('محاولة أخيرة بتخطيط سطح المكتب'),
-                subtitle: const Text(
-                    'لو ما ظهرت قائمة النتائج بالجوال: يعيد نفس المنطقة بنفس الجلسة وبنفس بصمة الجهاز، بس بتخطيط سطح المكتب'),
-                value: s.desktopFallback,
-                onChanged: (v) {
-                  s.desktopFallback = v;
-                  changed();
-                  persist();
-                },
-              ),
               ListTile(
                 title: const Text('لما ما تظهر قائمة النتائج'),
                 subtitle: const Text(
@@ -295,7 +273,7 @@ class SettingsScreen extends StatelessWidget {
         'آخر خطأ: ${state.lastError ?? '-'}\n'
         'الحالة: ${state.status}\n'
         'النتائج: ${state.leads.length}\n'
-        'وضع المتصفح: ${state.settings.desktopBrowser ? 'سطح المكتب' : 'جوال'}\n'
+        'وضع المتصفح: سطح المكتب\n'
         'إجراء no-feed: ${state.settings.noFeedAction}\n'
         'النظام: ${Platform.operatingSystemVersion}';
     showDialog<void>(
