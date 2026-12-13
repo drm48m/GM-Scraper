@@ -539,8 +539,6 @@ class ScraperState extends ChangeNotifier {
     return 'ما ظهرت قائمة النتائج (سطح المكتب) — ابعت تقرير التشخيص من الإعدادات > متقدم';
   }
 
-  }
-
   Future<SearchPage?> _searchWithRetry(MapsBrowser b, String url,
       {String liteQuery = ''}) async {
     // Bounded: a browser that keeps returning the block page must not loop
