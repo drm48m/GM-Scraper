@@ -255,6 +255,16 @@ group('parser fixtures', () {
       expect(q, 'abc');
     });
 
+    test('card text yields name phone and rating', () {
+      final e = MapsClient().parseCardText(
+          'Office of Education leaders Riyadh@n4.4(30)@nمستشار تعليمي · Sayda@n+966 50 845 2876');
+      expect(e, isNotNull);
+      expect(e!['aria'], 'Office of Education leaders Riyadh');
+      expect(e['phone'], '+966508452876');
+      expect(e['rating'], '4.4');
+      expect(e['reviews'], '30');
+    });
+
     test('lead round trip keeps email confidence and source', () {
       final l = Lead(title: 'A', emailConfidence: 90, emailSource: 'site.com');
       final back = Lead.fromJson(l.toJson());
