@@ -596,6 +596,7 @@ return JSON.stringify({url:location.href.slice(0,160),title:document.title,place
   Future<SearchPage> searchPage(
     String url, {
     required bool Function() isCancelled,
+    String liteQuery = '',
     int maxRounds = 25,
   }) async {
     if (!await _ensure()) return const SearchPage('init-error', '[]', '', 0);
@@ -666,8 +667,10 @@ return JSON.stringify({url:location.href.slice(0,160),title:document.title,place
         // الحل القوي: صفحة "lite map-search" — HTML ثابتة فيها نتائج
         // البحث حتى بدون قائمة متحركة (نفس ما يستخدمه المحترفون).
         final qm = RegExp(r'/maps/search/([^/@?]+)').firstMatch(url);
-        final lite = 'https://www.google.com/search?tbm=map&hl=en&q=' +
-            (qm == null ? '' : qm.group(1)!);
+        final q = liteQuery.isNotEmpty
+            ? Uri.encodeComponent(liteQuery)
+            : (qm == null ? '' : qm.group(1)!);
+        final lite = 'https://www.google.com/search?tbm=map&hl=en&q=' + q;
         await _go(lite, const Duration(seconds: 60));
         await Future.delayed(const Duration(seconds: 2));
         raw = await currentHtml();
@@ -678,6 +681,8 @@ return JSON.stringify({url:location.href.slice(0,160),title:document.title,place
           count = _linksCount(links);
         }
       }
+      // صفحة فيها روابط = صفحة ناجحة مهما كان شكل الخريطة.
+      if (count > 0) return SearchPage('ok', links, cur, count);
       return SearchPage('no-feed', links, cur, count);
     }
 
