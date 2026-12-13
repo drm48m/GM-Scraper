@@ -87,6 +87,34 @@ class MapsClient {
   }
 
   /// Parses the JSON produced by the links script in the WebView.
+  /// رقم هاتف دولي من نص حر.
+  String _phoneFromText(String text) {
+    final m = RegExp(r'\+\d[\d \s()\-]{8,}\d').firstMatch(text);
+    return m == null ? '' : m.group(0)!.replaceAll(RegExp(r'\s'), '');
+  }
+
+  /// يقرأ نص بطاقة قائمة الجوال (اسم/تقييم/تصنيف/عنوان/هاتف) ويحوّلها
+  /// لعنصر رابط جاهز للتجميع. البطاقة بلا href — نبني رابط بحث بالاسم.
+  Map<String, String>? parseCardText(String text) {
+    final lines = text
+        .split('\n')
+        .map((l) => l.trim())
+        .where((l) => l.isNotEmpty)
+        .toList();
+    if (lines.isEmpty) return null;
+    final name = lines.first;
+    if (!_isRealName(name)) return null;
+    final rt = RegExp(r'(\d\.\d)\s*\(([\d,]+)\)').firstMatch(text);
+    return {
+      'href': 'https://www.google.com/maps/search/' + Uri.encodeComponent(name),
+      'aria': name,
+      'card': text,
+      'phone': _phoneFromText(text),
+      'rating': rt == null ? '' : (rt.group(1) ?? ''),
+      'reviews': rt == null ? '' : (rt.group(2) ?? '').replaceAll(',', ''),
+    };
+  }
+
   List<Lead> parseLinks(String linksJson) {
     dynamic decoded;
     try {
@@ -100,11 +128,14 @@ class MapsClient {
       if (item is! Map) continue;
       final href = (item['href'] ?? '').toString().trim();
       final uri = Uri.tryParse(href);
+      // روابط الأماكن + روابط البحث بالاسم (بطاقة قائمة الجوال بلا
+      // href — نبني لها رابط بحث يُغذّي مرحلة التفاصيل لاحقاً).
       if (uri == null ||
           uri.scheme != 'https' ||
           uri.userInfo.isNotEmpty ||
           !(uri.host == 'google.com' || uri.host.endsWith('.google.com')) ||
-          !uri.path.contains('/maps/place/')) {
+          !(uri.path.contains('/maps/place/') ||
+              uri.path.contains('/maps/search/'))) {
         continue;
       }
       final card = (item['card'] ?? '').toString();
@@ -119,12 +150,21 @@ class MapsClient {
       final cardOk = card.isEmpty ||
           card.toLowerCase().contains(name.toLowerCase()) ||
           name.toLowerCase().contains(_firstLine(card).toLowerCase());
-      out[key] = Lead(
+      final lead = Lead(
         title: name,
         placeId: key,
         mapsUrl: href,
         category: cardOk ? _categoryFromCard(card, name) : '',
       );
+      final ph = (item['phone'] ?? '').toString().trim().isNotEmpty
+          ? (item['phone'] ?? '').toString().trim()
+          : _phoneFromText(card);
+      if (ph.isNotEmpty) lead.phone = ph;
+      final rt2 = (item['rating'] ?? '').toString().trim();
+      if (rt2.isNotEmpty) lead.rating = rt2;
+      final rv = (item['reviews'] ?? '').toString().trim();
+      if (rv.isNotEmpty) lead.reviewCount = rv;
+      out[key] = lead;
     }
     return out.values.toList();
   }
