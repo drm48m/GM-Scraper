@@ -224,6 +224,13 @@ class ScraperState extends ChangeNotifier {
     jobQuery = stripInvisible(query);
     jobCity = stripInvisible(city);
     jobGrid = grid;
+    if (startPhase == 'search' && startIndex == 0) {
+      activityLog.clear();
+    }
+    _log('🚀 ' +
+        jobQuery +
+        (jobCity.isEmpty ? '' : ' — ' + jobCity) +
+        ' (شبكة ' + grid.toString() + '×' + grid.toString() + ')');
     // أمان: مهمة غير مكتملة بنفس البحث تُكمَّل — لا تُمسح أبداً.
     if (startPhase == 'search' &&
         startIndex == 0 &&
@@ -424,7 +431,8 @@ class ScraperState extends ChangeNotifier {
       final url = MapsClient.buildSearchUrl(searchQuery,
           lat: pt?[0], lng: pt?[1], hl: settings.language);
       if (settings.debugMode) _debug('url: ' + url + '\n');
-      var page = await _searchWithRetry(browser, url);
+      var page = _usable(await _searchWithRetry(browser, url,
+          liteQuery: jobQuery + (jobCity.isEmpty ? '' : ' in ' + jobCity)));
       if (page == null) break;
 
       // The result list sometimes does not render (slow page, layout change).
@@ -444,8 +452,10 @@ class ScraperState extends ChangeNotifier {
         }
         final waited = await _sleep(Duration(seconds: 20 + _rng.nextInt(11)),
             label: 'ما ظهرت قائمة النتائج — إعادة المحاولة بعد');
+        _log('🔄 إعادة محاولة — انتظار ثم إعادة الجلب');
         if (!waited) break;
-        page = await _searchWithRetry(browser, url);
+        page = _usable(await _searchWithRetry(browser, url,
+            liteQuery: jobQuery + (jobCity.isEmpty ? '' : ' in ' + jobCity)));
       }
       if (page == null) break;
 
@@ -456,6 +466,7 @@ class ScraperState extends ChangeNotifier {
           !settings.desktopBrowser) {
         if (settings.debugMode) {
           _debug('no-feed — محاولة أخيرة بتخطيط سطح المكتب (نفس الجلسة)\n');
+        _log('🖥️ محاولة أخيرة بتخطيط سطح المكتب');
         }
         if (await browser.restart(desktop: true)) {
           final again = await _searchWithRetry(browser, url);
@@ -530,6 +541,11 @@ class ScraperState extends ChangeNotifier {
       if (found.isEmpty && page.status != 'load-error') {
         found = maps.parseHtmlLinks(await browser.currentHtml());
       }
+      _log('📋 منطقة ' +
+          (p + 1).toString() +
+          ': ' +
+          found.length.toString() +
+          ' منشأة');
       if (settings.debugMode) {
         _debug(
             '--- منطقة ${p + 1} ---\nstatus=${page.status} | links=${page.count} | leads=${found.length}\n');
@@ -552,7 +568,8 @@ class ScraperState extends ChangeNotifier {
     }
   }
 
-  Future<SearchPage?> _searchWithRetry(MapsBrowser b, String url) async {
+  Future<SearchPage?> _searchWithRetry(MapsBrowser b, String url,
+      {String liteQuery = ''}) async {
     // Bounded: a browser that keeps returning the block page must not loop
     // forever (each `_handleBlock` already waits 10-30 minutes).
     // A desktop fallback that worked stays on for the rest of the job.
@@ -562,7 +579,8 @@ class ScraperState extends ChangeNotifier {
       await b.restart(desktop: true);
     }
     for (var attempt = 0; attempt < 3 && !cancelled; attempt++) {
-      final page = await b.searchPage(url, isCancelled: () => cancelled);
+      final page = await b.searchPage(url,
+          isCancelled: () => cancelled, liteQuery: liteQuery);
       if (page.status == 'blocked') {
         if (!await _handleBlock(b)) {
           _halted = true;
@@ -599,6 +617,7 @@ class ScraperState extends ChangeNotifier {
         break;
       }
       final l = leads[i];
+      _log('🏢 ' + (k + 1).toString() + '/' + pending.length.toString() + ': ' + l.title);
       status = 'جمع تفاصيل الشركات (${k + 1} من ${pending.length})...';
       _notify();
 
@@ -635,6 +654,10 @@ class ScraperState extends ChangeNotifier {
       if (d.ok) {
         _blockStrikes = 0;
         _applyDetails(l, d);
+        _log('   ' +
+            (l.phone.isEmpty ? 'هاتف ✗' : 'هاتف ✓ ' + l.phone) +
+            ' | ' +
+            (l.website.isEmpty ? 'موقع ✗' : 'موقع ✓'));
         // صفحة فاضية (بطيئة أو غير مكتملة) لا تُعلّم "تم": ستُعاد لاحقاً.
         final anyField = l.phone.isNotEmpty ||
             l.website.isNotEmpty ||
@@ -732,6 +755,10 @@ class ScraperState extends ChangeNotifier {
           l.fetchStatus = 'error';
         }
         l.updateScore();
+        _log('🌐 ' +
+            l.title +
+            ' — ' +
+            (l.email.isEmpty ? 'إيميل ✗' : 'إيميل ✓'));
         done++;
         progress = 0.7 + 0.2 * done / todo.length;
         status = 'فحص مواقع الشركات ($done من ${todo.length})...';
@@ -1025,6 +1052,29 @@ class ScraperState extends ChangeNotifier {
 
   /// Keeps the diagnostics report readable: HTML dumps from `probe()` are
   /// large, and a 500-place job would otherwise grow it without limit.
+  /// سجل حي للأحداث يظهر بالشاشة الرئيسية أثناء التشغيل.
+  final List<String> activityLog = [];
+
+  void _log(String msg) {
+    final t = DateTime.now();
+    final hh = t.hour.toString().padLeft(2, '0');
+    final mm = t.minute.toString().padLeft(2, '0');
+    final ss = t.second.toString().padLeft(2, '0');
+    activityLog.add('$hh:$mm:$ss  $msg');
+    if (activityLog.length > 200) {
+      activityLog.removeRange(0, activityLog.length - 200);
+    }
+    notifyListeners();
+  }
+
+  /// صفحة فيها روابط = صفحة ناجحة مهما كان شكل الخريطة.
+  SearchPage? _usable(SearchPage? p) {
+    if (p != null && p.status == 'no-feed' && p.count > 0) {
+      return SearchPage('ok', p.linksJson, p.url, p.count);
+    }
+    return p;
+  }
+
   void _debug(String line) {
     debugReport += line;
     if (debugReport.length > 20000) {
