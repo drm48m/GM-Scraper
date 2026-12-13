@@ -866,9 +866,10 @@ return JSON.stringify({url:location.href.slice(0,160),title:document.title,place
         _t('open-list#${round + 1}:$res');
         if (res == 'clicked') {
           hasFeed = await _waitForResults(isCancelled, 10, linksOnly: true);
-          _t('after-click:${hasFeed ? 'links' : 'no-links'}');
-          // Never click twice: a second tap would close the list again.
-          break;
+          _t('after-click:${hasFeed ? 'ok' : 'no-links'}');
+          // لا تنقر مرتين والقائمة مفتوحة (تُغلقها) — إعادة النقر آمنة
+          // فقط لو الزر لسه "عرض القائمة" (القائمة لم تُفتح).
+          if (hasFeed || !await _listBtnVisible()) break;
         }
         // 'none' (button not rendered yet) or 'covered:...' → wait, retry.
         await Future.delayed(const Duration(seconds: 2));
@@ -920,6 +921,27 @@ return JSON.stringify({url:location.href.slice(0,160),title:document.title,place
     // the DOM as the user scrolls. Snapshot and merge after every movement,
     // instead of reading only the final DOM and silently losing earlier cards.
     final collected = <String, Map<String, dynamic>>{};
+    var card0Done = false;
+    // بطاقات القائمة المفتوحة (article) — للجوال بلا روابط href: الاسم
+    // أول سطر والهاتف والتقييم بالنص.
+    Future<void> captureCards() async {
+      final raw2 = await _js(_cardsJs);
+      try {
+        final decoded = jsonDecode(raw2);
+        if (decoded is! List) return;
+        for (final item in decoded) {
+          if (item is! String || item.trim().isEmpty) continue;
+          final entry = MapsClient().parseCardText(item);
+          if (entry == null) continue;
+          collected.putIfAbsent('card:' + (entry['aria'] ?? ''),
+              () => Map<String, dynamic>.from(entry));
+        }
+        if (!card0Done && collected.keys.any((k) => k.startsWith('card:'))) {
+          card0Done = true;
+          _t('card0:' + await _js(_card0Js));
+        }
+      } catch (_) {}
+    }
     Future<void> captureVisibleLinks() async {
       final raw = await _js(_linksJs);
       try {
@@ -937,6 +959,7 @@ return JSON.stringify({url:location.href.slice(0,160),title:document.title,place
     }
 
     await captureVisibleLinks();
+    await captureCards();
     var stableRounds = 0;
     var lastUniqueCount = collected.length;
     for (var round = 0; round < maxRounds && !isCancelled(); round++) {
@@ -949,6 +972,7 @@ return JSON.stringify({url:location.href.slice(0,160),title:document.title,place
       );
       await Future.delayed(Duration(milliseconds: 1100 + _rng.nextInt(900)));
       await captureVisibleLinks();
+      await captureCards();
 
       final end = await _js(
           "(function(){$_feedFn $_feedFnWide var f=gmFeedW();var t=(f||document.body).innerText||'';return (t.indexOf(\"reached the end\")>=0||t.indexOf('نهاية القائمة')>=0||t.indexOf('وصلت إلى النهاية')>=0)?'1':'0';})()");
@@ -991,6 +1015,37 @@ return JSON.stringify({url:location.href.slice(0,160),title:document.title,place
   Future<String> _stateText() async {
     return await _js(
         "(function(){try{var st=window.APP_INITIALIZATION_STATE;if(!st)return '';var s='';try{s=JSON.stringify(st);}catch(e){s=''+st;}return s.slice(0,200000);}catch(e){return '';}})()");
+  }
+
+  /// بطاقات القائمة المفتوحة (article): نص كل بطاقة — الاسم أول سطر
+  /// والهاتف والتقييم بالنص (بطاقات الجوال بلا روابط href).
+  static const String _cardsJs = r'''
+(function(){
+  var out=[];
+  var els=document.querySelectorAll('article,[role="article"]');
+  for(var i=0;i<els.length&&i<40;i++){
+    var t=(els[i].innerText||'').replace(/\n{2,}/g,'\n').trim();
+    if(t)out.push(t);
+  }
+  return JSON.stringify(out);
+})()''';
+
+  /// لتشخيص التقرير: بنية أول بطاقة (وسوم + aria) حتى لو تغيّر شكل جوجل.
+  static const String _card0Js = r'''
+(function(){
+  var e=document.querySelector('article,[role="article"]');
+  if(!e)return 'none';
+  var kids=e.querySelectorAll('*');
+  var tags=[];
+  for(var i=0;i<kids.length&&i<12;i++){
+    tags.push(kids[i].tagName.toLowerCase()+(kids[i].getAttribute('aria-label')?('[aria='+kids[i].getAttribute('aria-label').slice(0,20)+']'):''));
+  }
+  return e.tagName+' '+tags.join('>')+' || '+(e.innerText||'').replace(/\n/g,' | ').slice(0,180);
+})()''';
+
+  /// هل زر "عرض القائمة" لسه ظاهر؟ (اختفى = القائمة انفتحت والزر صار "عرض الخريطة")
+  Future<bool> _listBtnVisible() async {
+    return (await _js(_listBtnFn + ";gmListBtn()?'1':'0'")) == '1';
   }
 
   /// Waits until the results are readable: place links in the page (and, when
