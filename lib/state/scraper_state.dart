@@ -758,7 +758,7 @@ class ScraperState extends ChangeNotifier {
         _log('🌐 ' +
             l.title +
             ' — ' +
-            (l.email.isEmpty ? 'إيميل ✗' : 'إيميل ✓'));
+            (l.emails.isEmpty ? 'إيميل ✗' : 'إيميل ✓'));
         done++;
         progress = 0.7 + 0.2 * done / todo.length;
         status = 'فحص مواقع الشركات ($done من ${todo.length})...';
