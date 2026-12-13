@@ -209,75 +209,9 @@ return JSON.stringify({url:location.href.slice(0,160),title:document.title,place
   return "none";
 })()''';
 
-  /// Finds the "View list" control of the mobile Maps layout. Only short
-  /// labels (<= 40 chars) are accepted: a big container that merely *contains*
-  /// the words "View list" somewhere in its text is not the button, and
-  /// clicking its centre does nothing. The smallest matching element wins and
-  /// is lifted to its clickable ancestor (button / link) when there is one.
-  static const String _listBtnFn = r'''function gmListBtn(){
-  var want=['view list','show list','عرض القائمة','إظهار القائمة','عرض النتائج','قائمة النتائج'];
-  var els=document.querySelectorAll('button,[role="button"],[role="link"],a,div[jsaction],span');
-  var best=null,bl=1e9;
-  for(var i=0;i<els.length&&i<3000;i++){
-    var e=els[i];
-    var t=((e.innerText||'')+' '+(e.getAttribute('aria-label')||'')).toLowerCase().replace(/\s+/g,' ').trim();
-    if(!t||t.length>40)continue;
-    var ok=false;
-    for(var k=0;k<want.length;k++){if(t.indexOf(want[k])>=0){ok=true;break;}}
-    if(!ok)continue;
-    var r=e.getBoundingClientRect();
-    if(r.width<8||r.height<8)continue;
-    if(t.length<bl){best=e;bl=t.length;}
-  }
-  if(!best)return null;
-  var c=null;
-  try{c=best.closest('button,[role="button"],a,[role="link"]');}catch(x){}
-  return c||best;
-}''';
 
-  /// Taps the list button. Returns: none | covered:<what covers it> | clicked.
-  /// It checks (elementFromPoint) that the button is really the element on top
-  /// before tapping, removes an empty full-screen scrim if that is what covers
-  /// it, and sends ONE click at the end (two clicks would open and re-close
-  /// the list).
-  static const String _openListBody = r'''
-  var e=gmListBtn();
-  if(!e)return 'none';
-  function ctr(el){var r=el.getBoundingClientRect();return [r.left+r.width/2,r.top+r.height/2];}
-  var c=ctr(e);
-  if(c[1]<0||c[1]>window.innerHeight||c[0]<0||c[0]>window.innerWidth){
-    try{e.scrollIntoView({block:'center'});}catch(x0){}
-    c=ctr(e);
-  }
-  var x=c[0],y=c[1];
-  var hit=null;
-  try{hit=document.elementFromPoint(x,y);}catch(x1){}
-  function blocked(h){return !!(h&&h!==e&&!e.contains(h)&&!h.contains(e));}
-  // أخفِ كل طبقة تغطي الزر (نافذة/حجاب) مهما كان طول نصها — حتى 3 طبقات.
-  for(var k=0;k<3&&blocked(hit);k++){
-    try{hit.style.pointerEvents='none';}catch(x2){}
-    try{hit.setAttribute('aria-hidden','true');}catch(x2b){}
-    try{hit=document.elementFromPoint(x,y);}catch(x3){}
-  }
-  if(blocked(hit)){
-    return 'covered:'+(((hit.innerText||hit.getAttribute('aria-label')||hit.tagName)+'').replace(/\s+/g,' ').slice(0,40));
-  }
-  var o={bubbles:true,cancelable:true,composed:true,clientX:x,clientY:y,pointerType:'touch',isPrimary:true};
-  try{e.dispatchEvent(new PointerEvent('pointerdown',o));}catch(e1){}
-  try{
-    var tch=new Touch({identifier:1,target:e,clientX:x,clientY:y});
-    e.dispatchEvent(new TouchEvent('touchstart',{bubbles:true,cancelable:true,touches:[tch],targetTouches:[tch],changedTouches:[tch]}));
-  }catch(e2){}
-  try{e.dispatchEvent(new MouseEvent('mousedown',o));}catch(e3){}
-  try{e.dispatchEvent(new PointerEvent('pointerup',o));}catch(e4){}
-  try{
-    var tch2=new Touch({identifier:1,target:e,clientX:x,clientY:y});
-    e.dispatchEvent(new TouchEvent('touchend',{bubbles:true,cancelable:true,touches:[],targetTouches:[],changedTouches:[tch2]}));
-  }catch(e5){}
-  try{e.dispatchEvent(new MouseEvent('mouseup',o));}catch(e6){}
-  try{e.click();}catch(e7){}
-  return 'clicked';
-''';
+
+
 
   /// Closes the "Open the Google Maps app?" dialog and hides the "Open app"
   /// banner. Dialogs: the button is chosen by its label (cancel / not now /
@@ -404,16 +338,8 @@ return JSON.stringify({url:location.href.slice(0,160),title:document.title,place
     out.promo=pt.slice(0,120)+' || buttons: '+b2.join(', ');
     break;
   }
-  var e=gmListBtn();
-  if(e){
-    var r=e.getBoundingClientRect();
-    var x=r.left+r.width/2,y=r.top+r.height/2;
-    var hit=null;
-    try{hit=document.elementFromPoint(x,y);}catch(z){}
-    out.list={found:true,v:vis(e),x:Math.round(x),y:Math.round(y),tag:e.tagName,
-      covered:!!(hit&&hit!==e&&!e.contains(hit)&&!hit.contains(e)),
-      hit:hit?((hit.tagName||'')+':'+((hit.innerText||'').replace(/\s+/g,' ').slice(0,20))):''};
-  }else{out.list={found:false};}
+
+  out.list={found:false};
   return JSON.stringify(out);
 ''';
 
@@ -802,7 +728,6 @@ return JSON.stringify({url:location.href.slice(0,160),title:document.title,place
   Future<String> probe() async {
     final base = await _js(_probeJs);
     final ov = await _js('(function(){try{' +
-        _listBtnFn +
         _overlayProbeBody +
         '}catch(e){return "ERR";}})()');
     return base + '\noverlay=' + ov + '\ntrace=' + searchTrace;
@@ -856,24 +781,11 @@ return JSON.stringify({url:location.href.slice(0,160),title:document.title,place
         ]);
         return SearchPage('ok', json, placeUrl, 1);
       }
-      // Mobile Maps opens on the map with the results list collapsed behind
-      // "View list" / "عرض القائمة", often with an "Open the app?" dialog on
-      // top. Close the dialog, check that nothing covers the button, tap it
-      // once and wait for the place links to appear.
-      for (var round = 0; round < 3 && !hasFeed && !isCancelled(); round++) {
-        await _dismissOverlays();
-        final res = await _openResultsList();
-        _t('open-list#${round + 1}:$res');
-        if (res == 'clicked') {
-          hasFeed = await _waitForResults(isCancelled, 10, linksOnly: true);
-          _t('after-click:${hasFeed ? 'ok' : 'no-links'}');
-          // لا تنقر مرتين والقائمة مفتوحة (تُغلقها) — إعادة النقر آمنة
-          // فقط لو الزر لسه "عرض القائمة" (القائمة لم تُفتح).
-          if (hasFeed || !await _listBtnVisible()) break;
-        }
-        // 'none' (button not rendered yet) or 'covered:...' → wait, retry.
-        await Future.delayed(const Duration(seconds: 2));
-      }
+      // إغلاق أي نوافذ منبثقة (مثل "افتح التطبيق") — تخطيط سطح المكتب
+      // يعرض القائمة مباشرة بلا زر "عرض القائمة".
+      await _dismissOverlays();
+      hasFeed = await _waitForResults(isCancelled, 15, linksOnly: false);
+      _t('re-wait:${hasFeed ? 'ok' : 'empty'}');
     }
     if (!hasFeed) {
       // Describe the Maps page now: the fallback below navigates away from it.
@@ -1043,10 +955,7 @@ return JSON.stringify({url:location.href.slice(0,160),title:document.title,place
   return e.tagName+' '+tags.join('>')+' || '+(e.innerText||'').replace(/\n/g,' | ').slice(0,180);
 })()''';
 
-  /// هل زر "عرض القائمة" لسه ظاهر؟ (اختفى = القائمة انفتحت والزر صار "عرض الخريطة")
-  Future<bool> _listBtnVisible() async {
-    return (await _js(_listBtnFn + ";gmListBtn()?'1':'0'")) == '1';
-  }
+
 
   /// Waits until the results are readable: place links in the page (and, when
   /// [linksOnly] is false, a role=feed container also counts, which is what
@@ -1063,13 +972,7 @@ return JSON.stringify({url:location.href.slice(0,160),title:document.title,place
     return false;
   }
 
-  /// Taps the "View list" / "عرض القائمة" control (see [_openListBody]).
-  /// Returns 'none' | 'covered:...' | 'clicked'.
-  Future<String> _openResultsList() async {
-    final r = await _js(
-        '(function(){try{' + _listBtnFn + _openListBody + '}catch(e){return "err";}})()');
-    return r.isEmpty ? 'err' : r;
-  }
+
 
   // ------------------------------------------------------------ details ----
 
