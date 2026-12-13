@@ -17,7 +17,7 @@ import '../scraper/site_scanner.dart';
 import 'place_cache.dart';
 
 /// إصدار التطبيق — يظهر بالتقرير والشاشة الرئيسية。
-const String kAppVersion = '1.5.0';
+const String kAppVersion = '1.5.1';
 
 class ScrapeSettings {
   // الحماية من الحظر
@@ -534,21 +534,11 @@ class ScraperState extends ChangeNotifier {
     }
   }
 
-  /// Error text for "the results list did not appear", with the reason taken
-  /// from what the browser actually did (see MapsBrowser.searchTrace).
+  /// رسالة "ما ظهرت قائمة النتائج" — تخطيط سطح المكتب دائماً.
   String _noFeedMessage(MapsBrowser b) {
-    final t = b.searchTrace;
-    var why = '';
-    if (t.contains('covered')) {
-      why = 'نافذة أو طبقة من جوجل بتغطي زر "عرض القائمة"';
-    } else if (t.contains('after-click:no-links')) {
-      why = 'انضغط زر "عرض القائمة" بس ما ظهرت أماكن';
-    } else if (t.contains('open-list#1:none')) {
-      why = 'زر "عرض القائمة" ما انلقى بالصفحة';
-    }
-    return 'ما ظهرت قائمة النتائج (سطح المكتب)' +
-        (why.isEmpty ? '' : ' — $why') +
-        ' — ابعت تقرير التشخيص من الإعدادات > متقدم';
+    return 'ما ظهرت قائمة النتائج (سطح المكتب) — ابعت تقرير التشخيص من الإعدادات > متقدم';
+  }
+
   }
 
   Future<SearchPage?> _searchWithRetry(MapsBrowser b, String url,
