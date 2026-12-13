@@ -291,6 +291,36 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               ),
             ),
           ),
+          Consumer<ScraperState>(
+            builder: (context, state, _) {
+              if (state.activityLog.isEmpty) return const SizedBox.shrink();
+              final lines = state.activityLog.reversed.toList();
+              return Card(
+                child: ExpansionTile(
+                  initiallyExpanded: true,
+                  title: const Text('السجل المباشر',
+                      style: TextStyle(fontWeight: FontWeight.bold)),
+                  children: [
+                    SizedBox(
+                      height: 240,
+                      child: ListView.builder(
+                        padding: const EdgeInsets.all(8),
+                        itemCount: lines.length,
+                        itemBuilder: (_, i) => Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 1),
+                          child: Text(
+                            lines[i],
+                            style: const TextStyle(
+                                fontSize: 11, fontFamily: 'monospace'),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              );
+            },
+          ),
           const SizedBox(height: 8),
           const Text(
             'نصيحة: ابدأ بحجم "صغير" لتجرّب. التطبيق بيأخذ استراحات وبيتأخر عشوائياً عمداً عشان جوجل ما تحظرك، فالمهمة الكبيرة بتاخد وقت.',
