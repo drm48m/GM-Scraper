@@ -253,14 +253,11 @@ return JSON.stringify({url:location.href.slice(0,160),title:document.title,place
   var hit=null;
   try{hit=document.elementFromPoint(x,y);}catch(x1){}
   function blocked(h){return !!(h&&h!==e&&!e.contains(h)&&!h.contains(e));}
-  if(blocked(hit)){
-    var hr=hit.getBoundingClientRect();
-    var big=hr.width*hr.height>0.4*window.innerWidth*window.innerHeight;
-    var ht=((hit.innerText||'')+'').trim();
-    if(big&&ht.length<5){
-      try{hit.style.pointerEvents='none';}catch(x2){}
-      try{hit=document.elementFromPoint(x,y);}catch(x3){}
-    }
+  // أخفِ كل طبقة تغطي الزر (نافذة/حجاب) مهما كان طول نصها — حتى 3 طبقات.
+  for(var k=0;k<3&&blocked(hit);k++){
+    try{hit.style.pointerEvents='none';}catch(x2){}
+    try{hit.setAttribute('aria-hidden','true');}catch(x2b){}
+    try{hit=document.elementFromPoint(x,y);}catch(x3){}
   }
   if(blocked(hit)){
     return 'covered:'+(((hit.innerText||hit.getAttribute('aria-label')||hit.tagName)+'').replace(/\s+/g,' ').slice(0,40));
@@ -322,6 +319,34 @@ return JSON.stringify({url:location.href.slice(0,160),title:document.title,place
       }
       return log.join(';');
     }
+    // نافذة "افتح تطبيق خرائط Google" — DIV عادي (مو role="dialog") بتغطي
+    // أسفل الشاشة وتحجب زر "عرض القائمة". نغلقها بنصها لا بنوعها.
+    var promo=['open the google maps app','فتح تطبيق خرائط','افتح تطبيق خرائط'];
+    var allp=document.querySelectorAll('div,section');
+    for(var pi=0;pi<allp.length&&pi<1500;pi++){
+      var pe=allp[pi];
+      if(!vis(pe))continue;
+      var pt=norm(pe.innerText);
+      if(!pt||pt.length>300)continue;
+      var pOk=false;
+      for(var pk=0;pk<promo.length;pk++){if(pt.indexOf(promo[pk])>=0){pOk=true;break;}}
+      if(!pOk)continue;
+      var sheet=pe;
+      for(var up=0;up<6&&sheet.parentElement&&sheet.parentElement!==document.body;up++){
+        var ps2=getComputedStyle(sheet).position;
+        if(ps2==='fixed'||ps2==='sticky'||ps2==='absolute')break;
+        sheet=sheet.parentElement;
+      }
+      var pb=sheet.querySelectorAll('button,[role="button"],a');
+      var ph=null;
+      for(var pj=0;pj<pb.length&&pj<40;pj++){
+        var pbt=label(pb[pj]);
+        if(pbt&&pbt.length<=30&&isNeg(pbt)&&vis(pb[pj])){ph=pb[pj];break;}
+      }
+      if(ph){try{ph.click();}catch(x){} log.push('promo-click:'+label(ph));}
+      else{try{sheet.style.display='none';}catch(x){} log.push('promo-hid');}
+      return log.join(';');
+    }
     var cand=document.querySelectorAll('a,button,div,span');
     for(var m=0;m<cand.length&&m<2500;m++){
       var e=cand[m];
@@ -359,6 +384,24 @@ return JSON.stringify({url:location.href.slice(0,160),title:document.title,place
       b.push(((bs[j].innerText||'')+'|'+(bs[j].getAttribute('aria-label')||'')).replace(/\s+/g,' ').trim().slice(0,30));
     }
     out.dialogs.push({v:vis(d),t:(d.innerText||'').replace(/\s+/g,' ').trim().slice(0,60),b:b});
+  }
+  // نافذة "افتح التطبيق" غير التقليدية (DIV عادي) + أزرارها للتقرير.
+  out.promo='';
+  var allp=document.querySelectorAll('div,section');
+  for(var pi=0;pi<allp.length&&pi<1500;pi++){
+    var pe=allp[pi];
+    if(!vis(pe))continue;
+    var pt=(pe.innerText||'').replace(/\s+/g,' ').trim();
+    if(!pt||pt.length>300)continue;
+    if(pt.toLowerCase().indexOf('open the google maps app')<0&&
+       pt.indexOf('فتح تطبيق خرائط')<0&&pt.indexOf('افتح تطبيق خرائط')<0)continue;
+    var pb=pe.querySelectorAll('button,[role="button"],a');
+    var b2=[];
+    for(var pj=0;pj<pb.length&&pj<8;pj++){
+      b2.push(((pb[pj].innerText||'')+'|'+(pb[pj].getAttribute('aria-label')||'')).replace(/\s+/g,' ').trim().slice(0,30));
+    }
+    out.promo=pt.slice(0,120)+' || buttons: '+b2.join(', ');
+    break;
   }
   var e=gmListBtn();
   if(e){
