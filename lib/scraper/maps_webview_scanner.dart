@@ -209,6 +209,181 @@ return JSON.stringify({url:location.href.slice(0,160),title:document.title,place
   return "none";
 })()''';
 
+  /// Finds the "View list" control of the mobile Maps layout. Only short
+  /// labels (<= 40 chars) are accepted: a big container that merely *contains*
+  /// the words "View list" somewhere in its text is not the button, and
+  /// clicking its centre does nothing. The smallest matching element wins and
+  /// is lifted to its clickable ancestor (button / link) when there is one.
+  static const String _listBtnFn = r'''function gmListBtn(){
+  var want=['view list','show list','عرض القائمة','إظهار القائمة','عرض النتائج','قائمة النتائج'];
+  var els=document.querySelectorAll('button,[role="button"],[role="link"],a,div[jsaction],span');
+  var best=null,bl=1e9;
+  for(var i=0;i<els.length&&i<3000;i++){
+    var e=els[i];
+    var t=((e.innerText||'')+' '+(e.getAttribute('aria-label')||'')).toLowerCase().replace(/\s+/g,' ').trim();
+    if(!t||t.length>40)continue;
+    var ok=false;
+    for(var k=0;k<want.length;k++){if(t.indexOf(want[k])>=0){ok=true;break;}}
+    if(!ok)continue;
+    var r=e.getBoundingClientRect();
+    if(r.width<8||r.height<8)continue;
+    if(t.length<bl){best=e;bl=t.length;}
+  }
+  if(!best)return null;
+  var c=null;
+  try{c=best.closest('button,[role="button"],a,[role="link"]');}catch(x){}
+  return c||best;
+}''';
+
+  /// Taps the list button. Returns: none | covered:<what covers it> | clicked.
+  /// It checks (elementFromPoint) that the button is really the element on top
+  /// before tapping, removes an empty full-screen scrim if that is what covers
+  /// it, and sends ONE click at the end (two clicks would open and re-close
+  /// the list).
+  static const String _openListBody = r'''
+  var e=gmListBtn();
+  if(!e)return 'none';
+  function ctr(el){var r=el.getBoundingClientRect();return [r.left+r.width/2,r.top+r.height/2];}
+  var c=ctr(e);
+  if(c[1]<0||c[1]>window.innerHeight||c[0]<0||c[0]>window.innerWidth){
+    try{e.scrollIntoView({block:'center'});}catch(x0){}
+    c=ctr(e);
+  }
+  var x=c[0],y=c[1];
+  var hit=null;
+  try{hit=document.elementFromPoint(x,y);}catch(x1){}
+  function blocked(h){return !!(h&&h!==e&&!e.contains(h)&&!h.contains(e));}
+  if(blocked(hit)){
+    var hr=hit.getBoundingClientRect();
+    var big=hr.width*hr.height>0.4*window.innerWidth*window.innerHeight;
+    var ht=((hit.innerText||'')+'').trim();
+    if(big&&ht.length<5){
+      try{hit.style.pointerEvents='none';}catch(x2){}
+      try{hit=document.elementFromPoint(x,y);}catch(x3){}
+    }
+  }
+  if(blocked(hit)){
+    return 'covered:'+(((hit.innerText||hit.getAttribute('aria-label')||hit.tagName)+'').replace(/\s+/g,' ').slice(0,40));
+  }
+  var o={bubbles:true,cancelable:true,composed:true,clientX:x,clientY:y,pointerType:'touch',isPrimary:true};
+  try{e.dispatchEvent(new PointerEvent('pointerdown',o));}catch(e1){}
+  try{
+    var tch=new Touch({identifier:1,target:e,clientX:x,clientY:y});
+    e.dispatchEvent(new TouchEvent('touchstart',{bubbles:true,cancelable:true,touches:[tch],targetTouches:[tch],changedTouches:[tch]}));
+  }catch(e2){}
+  try{e.dispatchEvent(new MouseEvent('mousedown',o));}catch(e3){}
+  try{e.dispatchEvent(new PointerEvent('pointerup',o));}catch(e4){}
+  try{
+    var tch2=new Touch({identifier:1,target:e,clientX:x,clientY:y});
+    e.dispatchEvent(new TouchEvent('touchend',{bubbles:true,cancelable:true,touches:[],targetTouches:[],changedTouches:[tch2]}));
+  }catch(e5){}
+  try{e.dispatchEvent(new MouseEvent('mouseup',o));}catch(e6){}
+  try{e.click();}catch(e7){}
+  return 'clicked';
+''';
+
+  /// Closes the "Open the Google Maps app?" dialog and hides the "Open app"
+  /// banner. Dialogs: the button is chosen by its label (cancel / not now /
+  /// close ...) and the "open the app" buttons are never touched. If the
+  /// dialog has no such button it gets Escape and, when it is the app prompt,
+  /// it is hidden. Returns a short log ('' when nothing was found).
+  static const String _dismissJs = r'''
+(function(){
+  var neg=['cancel','no thanks','no, thanks','not now','dismiss','close','stay on web','continue on web','continue in browser','continue to the web','إلغاء','ليس الآن','لا شكرا','لا شكراً','إغلاق','متابعة في المتصفح','المتابعة في المتصفح'];
+  var banner=['open app','فتح التطبيق','افتح التطبيق','get the app','use the app'];
+  var log=[];
+  function norm(s){return (s||'').toLowerCase().replace(/\s+/g,' ').trim();}
+  function vis(e){try{var r=e.getBoundingClientRect();var cs=getComputedStyle(e);return r.width>4&&r.height>4&&cs.visibility!=='hidden'&&cs.display!=='none';}catch(x){return false;}}
+  function label(e){return norm((e.innerText||'')+' '+(e.getAttribute('aria-label')||''));}
+  function isNeg(t){for(var k=0;k<neg.length;k++){if(t.indexOf(neg[k])>=0)return true;}return false;}
+  try{
+    var ds=document.querySelectorAll('[role="dialog"],[aria-modal="true"],dialog');
+    for(var i=0;i<ds.length&&i<8;i++){
+      var d=ds[i];
+      if(!vis(d))continue;
+      var bs=d.querySelectorAll('button,[role="button"],a,div[jsaction],span');
+      var hit=null;
+      for(var j=0;j<bs.length&&j<80;j++){
+        var t=label(bs[j]);
+        if(!t||t.length>30)continue;
+        if(isNeg(t)&&vis(bs[j])){hit=bs[j];break;}
+      }
+      if(hit){
+        try{hit.click();}catch(x){}
+        log.push('dlg-click:'+label(hit));
+        return log.join(';');
+      }
+      try{document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',keyCode:27,bubbles:true}));}catch(x){}
+      var dt=norm(d.innerText);
+      log.push('dlg-esc:'+dt.slice(0,40));
+      if(dt.indexOf('app')>=0||dt.indexOf('تطبيق')>=0){
+        try{d.style.display='none';}catch(x){}
+        log.push('dlg-hid');
+      }
+      return log.join(';');
+    }
+    var cand=document.querySelectorAll('a,button,div,span');
+    for(var m=0;m<cand.length&&m<2500;m++){
+      var e=cand[m];
+      var tt=norm(e.innerText);
+      if(!tt||tt.length>20)continue;
+      if(banner.indexOf(tt)<0)continue;
+      if(!vis(e))continue;
+      var h=e;
+      for(var d2=0;d2<6&&h.parentElement&&h.parentElement!==document.body;d2++){
+        var ps=getComputedStyle(h).position;
+        if(ps==='fixed'||ps==='sticky'||ps==='absolute')break;
+        h=h.parentElement;
+      }
+      var hr=h.getBoundingClientRect();
+      var target=(hr.height>0&&hr.height<140)?h:e;
+      target.style.display='none';
+      log.push('hid:'+tt);
+      return log.join(';');
+    }
+  }catch(err){log.push('err');}
+  return log.join(';');
+})()''';
+
+  /// For the diagnostics report: every dialog (visible?, text, its buttons)
+  /// and the list button (found? visible? covered by what?).
+  static const String _overlayProbeBody = r'''
+  function vis(e){try{var r=e.getBoundingClientRect();var cs=getComputedStyle(e);return r.width>4&&r.height>4&&cs.visibility!=='hidden'&&cs.display!=='none';}catch(x){return false;}}
+  var out={dialogs:[],list:null};
+  var ds=document.querySelectorAll('[role="dialog"],[aria-modal="true"],dialog');
+  for(var i=0;i<ds.length&&i<6;i++){
+    var d=ds[i];
+    var bs=d.querySelectorAll('button,[role="button"],a');
+    var b=[];
+    for(var j=0;j<bs.length&&j<6;j++){
+      b.push(((bs[j].innerText||'')+'|'+(bs[j].getAttribute('aria-label')||'')).replace(/\s+/g,' ').trim().slice(0,30));
+    }
+    out.dialogs.push({v:vis(d),t:(d.innerText||'').replace(/\s+/g,' ').trim().slice(0,60),b:b});
+  }
+  var e=gmListBtn();
+  if(e){
+    var r=e.getBoundingClientRect();
+    var x=r.left+r.width/2,y=r.top+r.height/2;
+    var hit=null;
+    try{hit=document.elementFromPoint(x,y);}catch(z){}
+    out.list={found:true,v:vis(e),x:Math.round(x),y:Math.round(y),tag:e.tagName,
+      covered:!!(hit&&hit!==e&&!e.contains(hit)&&!hit.contains(e)),
+      hit:hit?((hit.tagName||'')+':'+((hit.innerText||'').replace(/\s+/g,' ').slice(0,20))):''};
+  }else{out.list={found:false};}
+  return JSON.stringify(out);
+''';
+
+  /// Short trace of what the search page did (filled while searching, printed
+  /// in the diagnostics report).
+  final List<String> _trace = [];
+
+  /// Page description taken when the results list could not be opened.
+  String lastProbe = '';
+  String get searchTrace => _trace.join(' | ');
+  void _t(String s) {
+    if (_trace.length < 40) _trace.add(s);
+  }
+
   // ------------------------------------------------------------ session ----
 
   Future<void> start() async {
@@ -482,23 +657,14 @@ return JSON.stringify({url:location.href.slice(0,160),title:document.title,place
     }
   }
 
-  /// يغلق النوافذ المنبثقة (مثل "افتح تطبيق خرائط جوجل") التي تمنع التفاعل.
+  /// يغلق نافذة "افتح تطبيق خرائط جوجل؟" ويخفي شريط "Open app" اللي بيمنع
+  /// التفاعل مع الصفحة (انظر [_dismissJs]).
   Future<void> _dismissOverlays() async {
     await Future.delayed(const Duration(milliseconds: 900));
-    for (var pass = 0; pass < 2; pass++) {
-    await _js(
-        "(function(){var want=['cancel','no thanks','not now','dismiss','إلغاء','ليس الآن','لاحقاً','إغلاق'];"
-        "var els=document.querySelectorAll('button,[role=button],div[jsaction],a');"
-        "for(var i=0;i<els.length&&i<800;i++){"
-        "var t=((els[i].innerText||'')+' '+(els[i].getAttribute('aria-label')||'')).toLowerCase().trim();"
-        "if(!t||t.length>30)continue;"
-        "for(var k=0;k<want.length;k++){"
-        "if(t.indexOf(want[k])<0)continue;"
-        "var r=els[i].getBoundingClientRect();"
-        "if(r.width<8||r.height<8)continue;"
-        "try{els[i].click();}catch(e){}"
-        "return '1';}}"
-        "return '0';})()");
+    for (var pass = 0; pass < 3; pass++) {
+      final r = await _js(_dismissJs);
+      if (r.isEmpty) break;
+      _t('overlay:$r');
       await Future.delayed(const Duration(milliseconds: 700));
     }
   }
@@ -589,7 +755,14 @@ return JSON.stringify({url:location.href.slice(0,160),title:document.title,place
   Future<String> currentHtml() => _js('document.documentElement.outerHTML');
 
   /// Short description of the current page structure for diagnostics.
-  Future<String> probe() => _js(_probeJs);
+  Future<String> probe() async {
+    final base = await _js(_probeJs);
+    final ov = await _js('(function(){try{' +
+        _listBtnFn +
+        _overlayProbeBody +
+        '}catch(e){return "ERR";}})()');
+    return base + '\noverlay=' + ov + '\ntrace=' + searchTrace;
+  }
 
   // ------------------------------------------------------------- search ----
 
@@ -620,45 +793,46 @@ return JSON.stringify({url:location.href.slice(0,160),title:document.title,place
     final cur = await _url();
     if (cls != 'ok') return SearchPage(cls, '[]', cur, 0);
 
+    _trace.clear();
+    lastProbe = '';
+    _t('layout:${_desktop ? 'desktop' : 'mobile'}');
     await _dismissOverlays();
-    var hasFeed = false;
-    for (var i = 0; i < 12 && !isCancelled(); i++) {
-      final r = await _js(
-          "(function(){$_feedFn return (gmFeed()||document.querySelector('a[href*=\"/maps/place/\"]'))?'1':'0';})()");
-      if (r == '1') {
-        hasFeed = true;
-        break;
-      }
-      await Future.delayed(const Duration(milliseconds: 800));
-    }
+    var hasFeed = await _waitForResults(isCancelled, 12, linksOnly: false);
+    _t('first-wait:${hasFeed ? 'ok' : 'empty'}');
 
     if (!hasFeed) {
       // Google may jump straight to the place when there is one result.
-      if (cur.contains('/maps/place/')) {
+      final here = await _url();
+      final placeUrl = here.contains('/maps/place/') ? here : cur;
+      if (placeUrl.contains('/maps/place/')) {
         final name =
             await _js("(document.querySelector('h1')||{}).innerText||''");
         final json = jsonEncode([
-          {'href': cur, 'aria': name.trim(), 'card': ''}
+          {'href': placeUrl, 'aria': name.trim(), 'card': ''}
         ]);
-        return SearchPage('ok', json, cur, 1);
+        return SearchPage('ok', json, placeUrl, 1);
       }
-      // Mobile Maps may open on the map with the results list collapsed
-      // ("عرض القائمة" / "View list"). A real tap is emulated by clicking the
-      // button, because a `.click()` on Maps controls is often ignored.
-      await _dismissOverlays();
-      if (await _openResultsList()) {
-        for (var i = 0; i < 10 && !isCancelled(); i++) {
-          final r = await _js(
-              "(function(){$_feedFn return (gmFeed()||document.querySelector('a[href*=\"/maps/place/\"]'))?'1':'0';})()");
-          if (r == '1') {
-            hasFeed = true;
-            break;
-          }
-          await Future.delayed(const Duration(milliseconds: 800));
+      // Mobile Maps opens on the map with the results list collapsed behind
+      // "View list" / "عرض القائمة", often with an "Open the app?" dialog on
+      // top. Close the dialog, check that nothing covers the button, tap it
+      // once and wait for the place links to appear.
+      for (var round = 0; round < 3 && !hasFeed && !isCancelled(); round++) {
+        await _dismissOverlays();
+        final res = await _openResultsList();
+        _t('open-list#${round + 1}:$res');
+        if (res == 'clicked') {
+          hasFeed = await _waitForResults(isCancelled, 10, linksOnly: true);
+          _t('after-click:${hasFeed ? 'links' : 'no-links'}');
+          // Never click twice: a second tap would close the list again.
+          break;
         }
+        // 'none' (button not rendered yet) or 'covered:...' → wait, retry.
+        await Future.delayed(const Duration(seconds: 2));
       }
     }
     if (!hasFeed) {
+      // Describe the Maps page now: the fallback below navigates away from it.
+      lastProbe = await probe();
       // القائمة لم تُفتح (نافذة أو تخطيط): اقرأ الروابط من كود الصفحة الخام.
       var raw = await currentHtml();
       var links = _linksFromRawHtml(raw);
@@ -741,43 +915,27 @@ return JSON.stringify({url:location.href.slice(0,160),title:document.title,place
     return SearchPage(count > 0 ? 'ok' : 'no-data', links, await _url(), count);
   }
 
-  /// Taps the "View list" / "عرض القائمة" control when mobile Maps shows the
-  /// map with a collapsed results panel. Returns true when something was
-  /// clicked (the caller then waits for the list to render).
-  Future<bool> _openResultsList() async {
-    const js = r'''
-(function(){
-  var want=["view list","show list","عرض القائمة","إظهار القائمة","عرض النتائج","قائمة النتائج"];
-  var els=document.querySelectorAll('button,[role="button"],div[jsaction],a,[role="link"],span');
-  for(var i=0;i<els.length&&i<2000;i++){
-    var t=((els[i].innerText||"")+" "+(els[i].getAttribute("aria-label")||"")).toLowerCase();
-    if(!t)continue;
-    for(var k=0;k<want.length;k++){
-      if(t.indexOf(want[k])<0)continue;
-      var r=els[i].getBoundingClientRect();
-      if(r.width<8||r.height<8)continue;
-      var x=r.left+r.width/2, y=r.top+r.height/2;
-      var o={bubbles:true,cancelable:true,clientX:x,clientY:y};
-      try{els[i].dispatchEvent(new PointerEvent("pointerdown",o));}catch(e){}
-      try{els[i].dispatchEvent(new MouseEvent("mousedown",o));}catch(e){}
-      try{els[i].dispatchEvent(new TouchEvent("touchstart",{bubbles:true,cancelable:true}));}catch(e){}
-      try{els[i].dispatchEvent(new PointerEvent("pointerup",o));}catch(e){}
-      try{els[i].dispatchEvent(new MouseEvent("mouseup",o));}catch(e){}
-      try{els[i].dispatchEvent(new TouchEvent("touchend",{bubbles:true,cancelable:true}));}catch(e){}
-      try{els[i].dispatchEvent(new MouseEvent("click",o));}catch(e){}
-      try{els[i].click();}catch(e){}
-      var hit=null;
-      try{hit=document.elementFromPoint(x,y);}catch(e){}
-      if(hit&&hit!==els[i]){
-        try{hit.dispatchEvent(new MouseEvent("click",o));}catch(e){}
-        try{hit.click();}catch(e){}
-      }
-      return "1";
+  /// Waits until the results are readable: place links in the page (and, when
+  /// [linksOnly] is false, a role=feed container also counts, which is what
+  /// the desktop layout shows). Returns false when nothing appeared.
+  Future<bool> _waitForResults(bool Function() isCancelled, int tries,
+      {required bool linksOnly}) async {
+    final js = linksOnly
+        ? "document.querySelectorAll('a[href*=\"/maps/place/\"]').length>0?'1':'0'"
+        : "(function(){$_feedFn return (gmFeed()||document.querySelector('a[href*=\"/maps/place/\"]'))?'1':'0';})()";
+    for (var i = 0; i < tries && !isCancelled(); i++) {
+      if (await _js(js) == '1') return true;
+      await Future.delayed(const Duration(milliseconds: 800));
     }
+    return false;
   }
-  return "0";
-})()''';
-    return (await _js(js)) == '1';
+
+  /// Taps the "View list" / "عرض القائمة" control (see [_openListBody]).
+  /// Returns 'none' | 'covered:...' | 'clicked'.
+  Future<String> _openResultsList() async {
+    final r = await _js(
+        '(function(){try{' + _listBtnFn + _openListBody + '}catch(e){return "err";}})()');
+    return r.isEmpty ? 'err' : r;
   }
 
   // ------------------------------------------------------------ details ----
