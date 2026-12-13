@@ -286,7 +286,8 @@ return JSON.stringify({url:location.href.slice(0,160),title:document.title,place
   /// it is hidden. Returns a short log ('' when nothing was found).
   static const String _dismissJs = r'''
 (function(){
-  var neg=['cancel','no thanks','no, thanks','not now','dismiss','close','stay on web','continue on web','continue in browser','continue to the web','إلغاء','ليس الآن','لا شكرا','لا شكراً','إغلاق','متابعة في المتصفح','المتابعة في المتصفح'];
+  var neg=['cancel','no thanks','no, thanks','not now','dismiss','close','stay on web','stay on the web','keep using web','keep browsing','remain on web','continue on web','continue in browser','continue to the web','إلغاء','ليس الآن','لا شكرا','لا شكراً','إغلاق','استخدام الويب','البقاء على الويب','متابعة في المتصفح','المتابعة في المتصفح'];
+  function danger(t){return (t.indexOf('continue')>=0&&t.indexOf('web')<0)||t.indexOf('open app')>=0||t.indexOf('open the app')>=0||t.indexOf('get the app')>=0||t.indexOf('download')>=0||t.indexOf('افتح التطبيق')>=0||t.indexOf('فتح التطبيق')>=0||t.indexOf('حمل التطبيق')>=0;}
   var banner=['open app','فتح التطبيق','افتح التطبيق','get the app','use the app'];
   var log=[];
   function norm(s){return (s||'').toLowerCase().replace(/\s+/g,' ').trim();}
@@ -303,7 +304,7 @@ return JSON.stringify({url:location.href.slice(0,160),title:document.title,place
       for(var j=0;j<bs.length&&j<80;j++){
         var t=label(bs[j]);
         if(!t||t.length>30)continue;
-        if(isNeg(t)&&vis(bs[j])){hit=bs[j];break;}
+        if(isNeg(t)&&!danger(t)&&vis(bs[j])){hit=bs[j];break;}
       }
       if(hit){
         try{hit.click();}catch(x){}
@@ -341,7 +342,7 @@ return JSON.stringify({url:location.href.slice(0,160),title:document.title,place
       var ph=null;
       for(var pj=0;pj<pb.length&&pj<40;pj++){
         var pbt=label(pb[pj]);
-        if(pbt&&pbt.length<=30&&isNeg(pbt)&&vis(pb[pj])){ph=pb[pj];break;}
+        if(pbt&&pbt.length<=30&&isNeg(pbt)&&!danger(pbt)&&vis(pb[pj])){ph=pb[pj];break;}
       }
       if(ph){try{ph.click();}catch(x){} log.push('promo-click:'+label(ph));}
       else{try{sheet.style.display='none';}catch(x){} log.push('promo-hid');}
@@ -881,6 +882,17 @@ return JSON.stringify({url:location.href.slice(0,160),title:document.title,place
       var links = _linksFromRawHtml(raw);
       var count = _linksCount(links);
       if (count == 0) {
+        // كنز الصفحة: حالة الصفحة المضمّنة (APP_INITIALIZATION_STATE) تحمل
+        // نتائج البحث نفسها (ما رسم الدبابيس) حتى لو القائمة مطوية.
+        _t('state-probe:' + await _js(_stateProbeJs));
+        final stateStr = await _stateText();
+        if (stateStr.length > 200) {
+          links = MapsClient().liteLinksFromHtml(stateStr);
+          count = _linksCount(links);
+        }
+        _t('state:links=' + count.toString());
+      }
+      if (count == 0) {
         // الحل القوي: صفحة "lite map-search" — HTML ثابتة فيها نتائج
         // البحث حتى بدون قائمة متحركة (نفس ما يستخدمه المحترفون).
         final qm = RegExp(r'/maps/search/([^/@?]+)').firstMatch(url);
@@ -898,6 +910,7 @@ return JSON.stringify({url:location.href.slice(0,160),title:document.title,place
           count = _linksCount(links);
         }
       }
+      _t('lite:links=' + count.toString());
       // صفحة فيها روابط = صفحة ناجحة مهما كان شكل الخريطة.
       if (count > 0) return SearchPage('ok', links, cur, count);
       return SearchPage('no-feed', links, cur, count);
@@ -956,6 +969,28 @@ return JSON.stringify({url:location.href.slice(0,160),title:document.title,place
     final links = jsonEncode(collected.values.toList());
     final count = collected.length;
     return SearchPage(count > 0 ? 'ok' : 'no-data', links, await _url(), count);
+  }
+
+  /// تشخيص كنز الصفحة: هل حالة الصفحة المضمّنة تحوي أسماء النتائج
+  /// وهواتفها؟ (نتائج البحث تُحمَّل للذاكرة لرسم الدبابيس حتى لو القائمة مطوية).
+  static const String _stateProbeJs = r'''
+(function(){
+  try{
+    var st=window.APP_INITIALIZATION_STATE;
+    if(!st)return 'no-state';
+    var s='';
+    try{s=JSON.stringify(st);}catch(e){s=''+st;}
+    var fid=(s.match(/0x[0-9a-fA-F]+:0x[0-9a-fA-F]+/)||[''])[0];
+    var chij=(s.match(/ChIJ[A-Za-z0-9_-]{8,}/)||[''])[0];
+    var phone=(s.match(/\+?\d[\d ()-]{8,}\d/)||[''])[0];
+    return 'len:'+s.length+' fid:'+fid+' chij:'+chij+' phone:'+phone;
+  }catch(e){return 'err';}
+})()''';
+
+  /// نص حالة الصفحة المضمّنة (محدود الحجم) — يُغذّى نفس مستخرج الأسماء.
+  Future<String> _stateText() async {
+    return await _js(
+        "(function(){try{var st=window.APP_INITIALIZATION_STATE;if(!st)return '';var s='';try{s=JSON.stringify(st);}catch(e){s=''+st;}return s.slice(0,200000);}catch(e){return '';}})()");
   }
 
   /// Waits until the results are readable: place links in the page (and, when
