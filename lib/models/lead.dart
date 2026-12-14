@@ -29,6 +29,10 @@ class Lead {
   /// Data completeness score (0-100).
   int score;
 
+  /// ملاحظة تشخيصية لفحص الموقع (لعرض السجل فقط) — لا تُحفظ بالـCSV
+  /// ولا بالكاش ولا بملف المهمة، وتُصفَّر عند كل فحص جديد.
+  String scanNote = '';
+
   Lead({
     this.title = '',
     this.phone = '',
