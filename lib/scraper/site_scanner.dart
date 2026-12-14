@@ -66,9 +66,9 @@ class SiteScanner {
   };
 
   /// Scans the lead's website (home + contact/about pages).
-  String _lastHomepage = '';
 
   Future<void> scan(Lead lead, {bool withSocials = true}) async {
+    lead.scanNote = '';
     var site = lead.website.trim();
     if (site.isEmpty) {
       lead.fetchStatus = 'no_website';
@@ -84,33 +84,42 @@ class SiteScanner {
       // A redirect chain or a bad scrape can point at localhost / the LAN.
       // Fetching it wastes 12s per place and can hit the router's admin page.
       lead.fetchStatus = 'error';
+      lead.scanNote = 'host-خاص';
       return;
     }
     final emails = <String, bool>{};
 
     String? working;
+    String? homepage;
+    var homeErr = 'خطأ';
     for (final b in bases) {
-      try {
-        final html = await _fetch(b);
-        if (html == null || html.length < 300) continue;
-        working = b;
-        _lastHomepage = html;
-        _collect(html, lead, emails, withSocials: withSocials);
-        break;
-      } catch (_) {}
+      final res = await _fetch(b);
+      final html = res.$1;
+      if (res.$2.isNotEmpty) homeErr = res.$2;
+      if (html == null || html.length < 300) {
+        if (html != null) homeErr = 'قصيرة';
+        continue;
+      }
+      working = b;
+      homepage = html;
+      _collect(html, lead, emails, withSocials: withSocials);
+      break;
     }
     if (working == null) {
       lead.fetchStatus = 'error';
+      lead.scanNote = homeErr;
       return;
     }
     lead.fetchStatus = 'http';
 
+    var pagesTried = 1;
+    var pagesOk = 1;
     if (emails.length < 2) {
       // روابط الاتصال الفعلية من الصفحة الرئيسية أولاً، ثم مسارات
       // شائعة (إنجليزية + عربية) لأن مواقعنا العربية تستخدم روابط مختلفة.
       final candidates = <String>[];
       final linkRe = RegExp(r'href="([^"]+)"');
-      for (final m in linkRe.allMatches(_lastHomepage)) {
+      for (final m in linkRe.allMatches(homepage)) {
         final href = m.group(1)!;
         final low = href.toLowerCase();
         if (low.contains('contact') ||
@@ -134,8 +143,11 @@ class SiteScanner {
           final target = p.startsWith('http')
               ? p
               : (p.startsWith('/') ? '$working$p' : '$working/' + p);
-          final html = await _fetch(target);
+          final res = await _fetch(target);
+          pagesTried++;
+          final html = res.$1;
           if (html != null && html.length >= 300) {
+            pagesOk++;
             _collect(html, lead, emails, withSocials: withSocials);
           }
           if (emails.length >= 2) break;
@@ -143,7 +155,9 @@ class SiteScanner {
         await Future.delayed(const Duration(milliseconds: 300));
       }
     }
-    lead.emails = _pick(emails, host);
+    lead.scanNote =
+        'صفحات: ' + pagesOk.toString() + '/' + pagesTried.toString();
+    lead.emails = _pick(emails, host);    lead.emails = _pick(emails, host);
     _setEmailMeta(lead);
     lead.updateScore();
   }
@@ -386,28 +400,60 @@ class SiteScanner {
   }
 
   /// GET that follows redirects by hand so EVERY hop is checked.
-  Future<String?> _fetch(String url) async {
+  /// يجلب الصفحة ويرجّع (HTML أو null، سبب الفشل التشخيصي).
+  /// التشخيص لا يغيّر النتيجة: ما زال يرجع null عند الفشل.
+  Future<(String?, String)> _fetch(String url) async {
     var current = url;
+    var lastErr = 'خطأ';
     for (var hop = 0; hop <= 4; hop++) {
-      if (!await _isSafeUrl(current)) return null;
-      final resp = await _dio.get<String>(
-        current,
-        options: Options(
-          followRedirects: false,
-          responseType: ResponseType.plain,
-          validateStatus: (s) => s != null && s < 400,
-        ),
-      );
-      final code = resp.statusCode ?? 0;
-      if (code >= 300 && code < 400) {
-        final loc = resp.headers.value('location');
-        if (loc == null || loc.isEmpty) return null;
-        current = Uri.parse(current).resolve(loc).toString();
-        continue;
+      if (!await _isSafeUrl(current)) return (null, 'host-خاص');
+      try {
+        final resp = await _dio.get<String>(
+          current,
+          options: Options(
+            followRedirects: false,
+            responseType: ResponseType.plain,
+            validateStatus: (s) => s != null && s < 400,
+          ),
+        );
+        final code = resp.statusCode ?? 0;
+        if (code >= 300 && code < 400) {
+          final loc = resp.headers.value('location');
+          if (loc == null || loc.isEmpty) {
+            return (null, 'http-' + code.toString());
+          }
+          current = Uri.parse(current).resolve(loc).toString();
+          continue;
+        }
+        return (resp.data ?? '', '');
+      } catch (e) {
+        lastErr = _fetchErrCode(e);
       }
-      return resp.data ?? '';
     }
-    return null;
+    return (null, lastErr);
+  }
+
+  /// سبب فشل الجلب (للتشخيص فقط) — timeout | ssl | dns | http-<code> | خطأ.
+  String _fetchErrCode(Object e) {
+    if (e is DioException) {
+      final type = e.type;
+      if (type == DioExceptionType.connectionTimeout ||
+          type == DioExceptionType.receiveTimeout ||
+          type == DioExceptionType.sendTimeout) {
+        return 'timeout';
+      }
+      if (type == DioExceptionType.badCertificate) return 'ssl';
+      final code = e.response?.statusCode;
+      if (code != null) return 'http-' + code.toString();
+    }
+    final msg = e.toString().toLowerCase();
+    if (msg.contains('certificate')) return 'ssl';
+    if (msg.contains('failed host lookup') ||
+        msg.contains('socketexception') ||
+        msg.contains('no address associated')) {
+      return 'dns';
+    }
+    return 'خطأ';
   }
 
   /// Best 3 emails: mailto links and same-domain addresses first.
