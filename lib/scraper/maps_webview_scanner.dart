@@ -15,7 +15,12 @@ class SearchPage {
   final String linksJson;
   final String url;
   final int count;
-  const SearchPage(this.status, this.linksJson, this.url, this.count);
+
+  /// سبب وقف تمرير القائمة: end-of-list | bottom-stable | stable-5 |
+  /// max-rounds | cancelled (فارغ لغير صفحات البحث).
+  final String stopReason;
+  const SearchPage(this.status, this.linksJson, this.url, this.count,
+      {this.stopReason = ''});
 }
 
 class PlaceDetails {
@@ -44,21 +49,15 @@ class PlaceDetails {
 }
 
 /// One long-lived hidden browser (a single session, like a real user).
-/// It is used to load Google Maps pages and, with a second instance, to render
-/// JavaScript-heavy business websites.
 ///
-  /// Fingerprint rule: the default is the device's own WebView User-Agent.
-  // The desktop option (opt-in) sends a Windows Chrome UA — a deliberate,
-  // user-chosen fallback, not a silent switch.
-  /// A desktop UA running inside an Android WebView is a hard contradiction
-  /// (touch screen + mobile GPU + Windows UA) and is one of the strongest bot
-  /// signals Google uses. So [desktop] is false by default and, when false, we
-  /// send no User-Agent at all and let the WebView report the device's own.
-  ///
-  /// [desktop] is therefore used for the desktop *layout* only: the Android
-  /// WebView can be told to pretend it is not touch capable (`hover: hover`,
-  /// no touch points), which makes Google render the desktop Maps layout while
-  /// the real device User-Agent is still sent.
+/// قواعد البصمة (الحقيقة بعد v1.5.0 — وضع سطح المكتب دائماً):
+/// - متصفح الخرائط (`desktop: true`) يرسل دائماً User-Agent لـWindows Chrome
+///   مع viewport واسع (`useWideViewPort`) لتوليد تخطيط سطح المكتب. هذا قرار
+///   المستخدم الصريح، وهو معلوم التناقض مع جهاز لمسي (يُقبل عمداً).
+/// - متصفح مواقع الشركات (`siteBrowser` — `desktop: false`) يرسل بصمة الجهاز
+///   نفسها (WebView الافتراضي بلا User-Agent مخصص) لمواقع الشركات الخارجية.
+/// - `_desktopMedia` و`window.__gmMedia` يُحقنان كمتغير جافاسكريبت فقط، وما في
+///   كود يقرأهما — لا تدّعِ أنهما يغيّران media features (لا تُحذف بلا اعتماد).
 class MapsBrowser {
   MapsBrowser({bool desktop = false}) : _desktop = desktop;
 
@@ -363,10 +362,9 @@ return JSON.stringify({url:location.href.slice(0,160),title:document.title,place
       initialSettings: InAppWebViewSettings(
         javaScriptEnabled: true,
         useShouldOverrideUrlLoading: true,
-        // null = the WebView sends the device's own User-Agent, which is what
-        // keeps the fingerprint consistent (mobile UA on a mobile device).
-        // In desktop mode the desktop UA is only sent together with the
-        // matching media features below, so UA and layout agree.
+        // سطح المكتب: Windows Chrome UA دائماً (قرار المستخدم). وضع الشركات:
+        // بصمة الجهاز الافتراضية. ملاحظة: `_desktopMedia` المحقون أسفله متغير
+        // جافاسكريبت غير مقروء — لا يغيّر media features فعلياً.
         userAgent: _desktop ? _desktopUA : null,
         // Ask the page for the desktop layout. Without this an Android WebView
         // still reports a touch screen and Google keeps the mobile layout.
@@ -469,7 +467,8 @@ return JSON.stringify({url:location.href.slice(0,160),title:document.title,place
   /// could not be created, so callers can stop instead of retrying forever.
   ///
   /// [desktop] switches the layout of the new session (default: keep the
-  /// current one). The device User-Agent is kept when [desktop] is false.
+  /// current one). `desktop: true` = Windows UA + viewport واسع (للخرائط)،
+  /// و`desktop: false` = بصمة الجهاز (لمواقع الشركات).
   Future<bool> restart({bool? desktop}) async {
     _desktop = desktop ?? _desktop;
     await dispose();
@@ -851,6 +850,7 @@ return JSON.stringify({url:location.href.slice(0,160),title:document.title,place
 
     await captureVisibleLinks();
     var stableRounds = 0;
+    var stopReason = 'max-rounds';
     var lastUniqueCount = collected.length;
     for (var round = 0; round < maxRounds && !isCancelled(); round++) {
       final step = 1000 + _rng.nextInt(1000);
@@ -865,23 +865,34 @@ return JSON.stringify({url:location.href.slice(0,160),title:document.title,place
 
       final end = await _js(
           "(function(){$_feedFn $_feedFnWide var f=gmFeedW();var t=(f||document.body).innerText||'';return (t.indexOf(\"reached the end\")>=0||t.indexOf('نهاية القائمة')>=0||t.indexOf('وصلت إلى النهاية')>=0)?'1':'0';})()");
-      if (end == '1') break;
+      if (end == '1') {
+        stopReason = 'end-of-list';
+        break;
+      }
       final atBottom = await _js(
           "(function(){$_feedFn $_feedFnWide var f=gmFeedW();if(!f)return '1';return (f.scrollTop+f.clientHeight>=f.scrollHeight-8)?'1':'0';})()");
-      if (atBottom == '1' && stableRounds >= 2) break;
+      if (atBottom == '1' && stableRounds >= 2) {
+        stopReason = 'bottom-stable';
+        break;
+      }
 
       if (collected.length == lastUniqueCount) {
         stableRounds++;
-        if (stableRounds >= 5) break;
+        if (stableRounds >= 5) {
+          stopReason = 'stable-5';
+          break;
+        }
       } else {
         stableRounds = 0;
         lastUniqueCount = collected.length;
       }
     }
 
+    if (isCancelled()) stopReason = 'cancelled';
     final links = jsonEncode(collected.values.toList());
     final count = collected.length;
-    return SearchPage(count > 0 ? 'ok' : 'no-data', links, await _url(), count);
+    return SearchPage(count > 0 ? 'ok' : 'no-data', links, await _url(), count,
+        stopReason: stopReason);
   }
 
   /// تشخيص كنز الصفحة: هل حالة الصفحة المضمّنة تحوي أسماء النتائج
