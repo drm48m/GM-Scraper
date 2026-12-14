@@ -93,17 +93,19 @@ class SiteScanner {
     String homepage = '';
     var homeErr = 'خطأ';
     for (final b in bases) {
-      final res = await _fetch(b);
-      final html = res.$1;
-      if (res.$2.isNotEmpty) homeErr = res.$2;
-      if (html == null || html.length < 300) {
-        if (html != null) homeErr = 'قصيرة';
-        continue;
-      }
-      working = b;
-      homepage = html;
-      _collect(html, lead, emails, withSocials: withSocials);
-      break;
+      try {
+        final res = await _fetch(b);
+        final html = res.$1;
+        if (res.$2.isNotEmpty) homeErr = res.$2;
+        if (html == null || html.length < 300) {
+          if (html != null) homeErr = 'قصيرة';
+          continue;
+        }
+        working = b;
+        homepage = html;
+        _collect(html, lead, emails, withSocials: withSocials);
+        break;
+      } catch (_) {}
     }
     if (working == null) {
       lead.fetchStatus = 'error';
@@ -157,7 +159,7 @@ class SiteScanner {
     }
     lead.scanNote =
         'صفحات: ' + pagesOk.toString() + '/' + pagesTried.toString();
-    lead.emails = _pick(emails, host);    lead.emails = _pick(emails, host);
+    lead.emails = _pick(emails, host);
     _setEmailMeta(lead);
     lead.updateScore();
   }
@@ -404,7 +406,6 @@ class SiteScanner {
   /// التشخيص لا يغيّر النتيجة: ما زال يرجع null عند الفشل.
   Future<(String?, String)> _fetch(String url) async {
     var current = url;
-    var lastErr = 'خطأ';
     for (var hop = 0; hop <= 4; hop++) {
       if (!await _isSafeUrl(current)) return (null, 'host-خاص');
       try {
@@ -427,14 +428,17 @@ class SiteScanner {
         }
         return (resp.data ?? '', '');
       } catch (e) {
-        lastErr = _fetchErrCode(e);
+        // فشل الجلب = محاولة وحدة فقط لكل رابط (بدون إعادة محاولة).
+        return (null, fetchErrCode(e));
       }
     }
-    return (null, lastErr);
+    // تجاوز عدد التحويلات المسموح.
+    return (null, 'http-redirect');
   }
 
   /// سبب فشل الجلب (للتشخيص فقط) — timeout | ssl | dns | http-<code> | خطأ.
-  String _fetchErrCode(Object e) {
+  /// ثابتة عامة ليتسنى اختبارها.
+  static String fetchErrCode(Object e) {
     if (e is DioException) {
       final type = e.type;
       if (type == DioExceptionType.connectionTimeout ||
