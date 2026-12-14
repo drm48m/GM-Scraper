@@ -27,6 +27,25 @@ const int kSiteScanWorkers = 8;
 bool cityNotFound(String city, List<double>? center) =>
     city.isNotEmpty && center == null;
 
+/// اسم حالة الفحص بالعربي حسب النتيجة (الإيميل) — قابل للاختبار.
+/// القيمة المحفوظة بـfetchStatus تبقى بالإنجليزي.
+String scanStatusLabel(Lead lead) {
+  switch (lead.fetchStatus) {
+    case 'http':
+      return lead.emails.isNotEmpty ? 'وُجد إيميل' : 'بلا إيميل بالموقع';
+    case 'deep':
+      return 'فحص عميق';
+    case 'error':
+      return 'تعذّر فتح الموقع';
+    case 'no_website':
+      return 'بدون موقع';
+    case 'social_only':
+      return 'سوشيال فقط';
+    default:
+      return lead.fetchStatus;
+  }
+}
+
 /// حدث بالسجل المباشر: وقت + مرحلة + مستوى + رسالة + رموز نتيجة.
 class LogEntry {
   final DateTime time;
@@ -363,6 +382,13 @@ class ScraperState extends ChangeNotifier {
             phase: 'done', level: 'success');
         if (settings.debugMode) {
           _debug('fresh_total=$freshCount | cached_total=$cachedCount\n');
+          _debug(_scanStatusDebug(leads) + '\n');
+          _debug('deep_scan: ' +
+              deepWithMail.toString() +
+              '/' +
+              deepTotal.toString() +
+              '\n');
+          _debug('scan_errors: ' + _scanErrorsDebug(leads) + '\n');
         }
         status = 'تم بنجاح ✅ — ${leads.length} نتيجة';
         progress = 1;
@@ -618,12 +644,12 @@ class ScraperState extends ChangeNotifier {
           (found.length - dupSkipped).toString() +
           ' — وقف التمرير: ' +
           MapsClient.stopReasonText(page.stopReason) +
-          (page.articles > 0
+          (page.articles >= 0
               ? ' — بطاقات بالصفحة: ' + page.articles.toString()
               : ''),
           phase: 'search');
       final uniqueCount = found.length - dupSkipped;
-      if (page.articles > uniqueCount) {
+      if (page.articles >= 0 && page.articles - uniqueCount >= 3) {
         _log('⚠️ بالصفحة ' +
             page.articles.toString() +
             ' بطاقة بس انقرا ' +
@@ -633,9 +659,9 @@ class ScraperState extends ChangeNotifier {
             level: 'warn');
       }
       if (settings.debugMode) {
-        _debug('--- منطقة ${p + 1} ---\nraw=${page.count} | unique=' +
+        _debug('--- منطقة ${p + 1} ---\nstatus=${page.status} | raw=${page.count} | unique=' +
             uniqueCount.toString() +
-            ' | fresh=$fresh | cached=$cached | stop=${page.stopReason} | articles=${page.articles}\n');
+            ' | dup=$dupSkipped | fresh=$fresh | cached=$cached | stop=${page.stopReason} | articles=${page.articles}\n');
       }
       if (page.status == 'ok') {
         _blockStrikes = 0;
@@ -842,7 +868,7 @@ class ScraperState extends ChangeNotifier {
           l.fetchStatus = 'error';
         }
         l.updateScore();
-        _log('🌐 ' + _iso(l.title) + ' — ' + _scanStatusLabel(l.fetchStatus) +
+        _log('🌐 ' + _iso(l.title) + ' — ' + scanStatusLabel(l) +
             (l.scanNote.isEmpty ? '' : ' — ' + l.scanNote),
             phase: 'scan',
             chips: [l.emails.isEmpty ? '✉ ✗' : '✉ ✓']);
@@ -869,7 +895,8 @@ class ScraperState extends ChangeNotifier {
             i
       ];
       var di = 0;
-      var deepWithMail = 0;
+      deepWithMail = 0;
+      deepTotal = deep.length;
       if (deep.isNotEmpty) {
         _log('🔬 فحص عميق: ' +
             deep.length.toString() +
@@ -1205,22 +1232,56 @@ class ScraperState extends ChangeNotifier {
   /// السطر العربي-الإنجليزي سليماً على الشاشة.
   String _iso(String s) => '\u2068' + s + '\u2069';
 
-  /// أسماء حالات الفحص بالعربية للعرض (القيمة المحفوظة تبقى بالإنجليزي).
-  String _scanStatusLabel(String s) {
-    switch (s) {
-      case 'http':
-        return 'قُرئ الموقع';
-      case 'deep':
-        return 'فحص عميق';
-      case 'error':
-        return 'فشل فتح الموقع';
-      case 'no_website':
-        return 'بدون موقع';
-      case 'social_only':
-        return 'سوشيال فقط';
-      default:
-        return s;
+  /// تشخيص فقط: نتائج الفحص العميق للتقرير — لا يُحفظان بملف المهمة.
+  int deepWithMail = 0;
+  int deepTotal = 0;
+
+  /// تقرير تشخيصي: توزيع حالات الفحص.
+  String _scanStatusDebug(List<Lead> leads) {
+    var http = 0, deep = 0, err = 0, noSite = 0, social = 0;
+    for (final l in leads) {
+      switch (l.fetchStatus) {
+        case 'http':
+          http++;
+          break;
+        case 'deep':
+          deep++;
+          break;
+        case 'error':
+          err++;
+          break;
+        case 'no_website':
+          noSite++;
+          break;
+        case 'social_only':
+          social++;
+          break;
+      }
     }
+    return 'scan_status: http=' +
+        http.toString() +
+        ' | deep=' +
+        deep.toString() +
+        ' | error=' +
+        err.toString() +
+        ' | no_website=' +
+        noSite.toString() +
+        ' | social_only=' +
+        social.toString();
+  }
+
+  /// تقرير تشخيصي: أسباب فشل فتح المواقع (scanNote لشركات error).
+  String _scanErrorsDebug(List<Lead> leads) {
+    final counts = <String, int>{};
+    for (final l in leads) {
+      if (l.fetchStatus != 'error') continue;
+      final k = l.scanNote.isEmpty ? 'غير محدد' : l.scanNote;
+      counts[k] = (counts[k] ?? 0) + 1;
+    }
+    if (counts.isEmpty) return '(لا يوجد)';
+    return counts.entries
+        .map((e) => e.key + '=' + e.value.toString())
+        .join(', ');
   }
 
   void _log(String msg,
