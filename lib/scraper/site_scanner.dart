@@ -90,7 +90,7 @@ class SiteScanner {
     final emails = <String, bool>{};
 
     String? working;
-    String? homepage;
+    String homepage = '';
     var homeErr = 'خطأ';
     for (final b in bases) {
       final res = await _fetch(b);
