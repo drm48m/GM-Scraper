@@ -6,6 +6,8 @@ import 'package:maps_lead_kit/core/text_utils.dart';
 import 'package:maps_lead_kit/export/csv_exporter.dart';
 import 'package:maps_lead_kit/models/lead.dart';
 import 'package:maps_lead_kit/state/place_cache.dart';
+import 'package:maps_lead_kit/state/scraper_state.dart'
+    show cityNotFound;
 import 'package:maps_lead_kit/scraper/maps_client.dart';
 import 'package:maps_lead_kit/scraper/site_scanner.dart';
 
