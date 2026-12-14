@@ -17,7 +17,18 @@ import '../scraper/site_scanner.dart';
 import 'place_cache.dart';
 
 /// إصدار التطبيق — يظهر بالتقرير والشاشة الرئيسية。
-const String kAppVersion = '1.5.1';
+const String kAppVersion = '1.6.0';
+
+/// حدث بالسجل المباشر: وقت + مرحلة + مستوى + رسالة + رموز نتيجة.
+class LogEntry {
+  final DateTime time;
+  final String phase; // prep | search | details | scan | done | system
+  final String level; // info | success | warn | error
+  final String message;
+  final List<String> chips;
+  LogEntry(this.time, this.phase, this.level, this.message,
+      [this.chips = const []]);
+}
 
 class ScrapeSettings {
   // الحماية من الحظر
@@ -220,7 +231,7 @@ class ScraperState extends ChangeNotifier {
     _log('🚀 ' +
         jobQuery +
         (jobCity.isEmpty ? '' : ' — ' + jobCity) +
-        ' (شبكة ' + grid.toString() + '×' + grid.toString() + ')');
+        ' (شبكة ' + grid.toString() + '×' + grid.toString() + ')', phase: 'prep');
     // أمان: مهمة غير مكتملة بنفس البحث تُكمَّل — لا تُمسح أبداً.
     if (startPhase == 'search' &&
         startIndex == 0 &&
@@ -256,6 +267,7 @@ class ScraperState extends ChangeNotifier {
     final maps = MapsClient();
     final scanner = SiteScanner();
     _noFeedStrikes = 0;
+    _haltedByGoogle = false;
     final browser = MapsBrowser(desktop: true);
     final siteBrowser = MapsBrowser(desktop: false);
 
@@ -266,10 +278,14 @@ class ScraperState extends ChangeNotifier {
       if (order == 0) {
         await _phaseSearch(maps, browser, startPhase == 'search' ? startIndex : 0);
         if (!cancelled && !_halted) await _saveJob('enrich', 0);
+        _log('انتهى البحث: ' + leads.length.toString() + ' شركة، ابتدأ جمع التفاصيل',
+            phase: 'search', level: 'success');
       }
       if (order <= 1 && !cancelled && !_halted && leads.isNotEmpty) {
         await _phaseEnrich(browser);
         if (!cancelled && !_halted) await _saveJob('scan', 0);
+        _log('انتهى جمع التفاصيل — ابتدأ فحص المواقع',
+            phase: 'details', level: 'success');
       }
       if (order <= 2 &&
           !cancelled &&
@@ -277,6 +293,24 @@ class ScraperState extends ChangeNotifier {
           settings.scanSites &&
           leads.isNotEmpty) {
         await _phaseScan(scanner, siteBrowser);
+      }
+
+      // فحص المواقع لا يخضع لقيود جوجل — يشتغل حتى لو توقفت مرحلة جوجل
+      // (حصة/حظر/فشل قائمة)، ويُستثنى إلغاء المستخدم والأخطاء غير المتوقعة.
+      if (order <= 2 &&
+          _haltedByGoogle &&
+          !cancelled &&
+          settings.scanSites &&
+          leads.isNotEmpty) {
+        final savedStatus = status;
+        final savedError = lastError;
+        _log('🔎 فحص مبكر للمواقع — التفاصيل متوقفة مؤقتاً',
+            phase: 'scan', level: 'warn');
+        await _phaseScan(scanner, siteBrowser);
+        status = savedStatus;
+        lastError = savedError;
+        await _saveJob(jobPhase, jobIndex);
+        _log('انتهى الفحص المبكر — أُعيدت رسالة التوقف الأصلية', phase: 'scan');
       }
 
       for (final l in leads) {
@@ -307,6 +341,18 @@ class ScraperState extends ChangeNotifier {
         status = 'صفر نتائج — نوع الصفحة: $lastPageType — شارك تقرير التشخيص';
         await _saveJob('done', 0);
       } else {
+        _log('✅ ملخص: ' +
+            leads.length.toString() +
+            ' شركة، ' +
+            withPhone.toString() +
+            ' هاتف، ' +
+            withEmail.toString() +
+            ' إيميل — ' +
+            freshCount.toString() +
+            ' جديدة، ' +
+            cachedCount.toString() +
+            ' من الكاش',
+            phase: 'done', level: 'success');
         status = 'تم بنجاح ✅ — ${leads.length} نتيجة';
         progress = 1;
         await _saveJob('done', 0);
@@ -409,6 +455,16 @@ class ScraperState extends ChangeNotifier {
       }
     }
 
+    _log(jobCity.isNotEmpty && points.length == 1
+        ? '⚠️ ما انلقت المدينة — بحث بمنطقة وحدة'
+        : 'المدينة: ' +
+            (jobCity.isEmpty ? 'منطقة وحدة' : jobCity) +
+            ' — ' +
+            points.length.toString() +
+            ' منطقة بحث',
+        phase: 'prep',
+        level: jobCity.isNotEmpty && points.length == 1 ? 'warn' : 'info');
+
     for (var p = startPoint; p < points.length; p++) {
       if (cancelled || _halted) break;
       status = 'البحث في خرائط جوجل (منطقة ${p + 1} من ${points.length})...';
@@ -442,7 +498,7 @@ class ScraperState extends ChangeNotifier {
         // wait does not help: a short pause, then a fresh load of the page.
         final waited = await _sleep(Duration(seconds: 4 + _rng.nextInt(5)),
             label: 'ما ظهرت قائمة النتائج — إعادة تحميل الصفحة بعد');
-        _log('🔄 إعادة محاولة — انتظار ثم إعادة الجلب');
+        _log('🔄 إعادة محاولة — انتظار ثم إعادة الجلب', phase: 'search', level: 'warn');
         if (!waited) break;
         page = _usable(await _searchWithRetry(browser, url,
             liteQuery: jobQuery + (jobCity.isEmpty ? '' : ' in ' + jobCity)));
@@ -463,9 +519,10 @@ class ScraperState extends ChangeNotifier {
         // found yet, or when it happens twice in a row.
         final giveUp = leads.isEmpty || _noFeedStrikes >= 2;
         if (settings.noFeedAction == 'stop' && giveUp) {
-          lastError = _noFeedMessage(browser);
+          lastError = _noFeedMessage();
           status = 'توقف: ما ظهرت قائمة النتائج';
           _halted = true;
+      _haltedByGoogle = true;
           break;
         }
         if (giveUp && settings.noFeedAction == 'skip') {
@@ -479,9 +536,10 @@ class ScraperState extends ChangeNotifier {
           continue;
         }
         if (giveUp) {
-          lastError = _noFeedMessage(browser);
+          lastError = _noFeedMessage();
           status = 'توقف: ما ظهرت قائمة النتائج';
           _halted = true;
+      _haltedByGoogle = true;
           break;
         }
       }
@@ -490,6 +548,7 @@ class ScraperState extends ChangeNotifier {
             'جوجل عرضت صفحة موافقة ولم أقدر أتجاوزها — جرّب شبكة ثانية أو افتح خرائط جوجل مرة بالمتصفح';
         status = 'توقف: صفحة موافقة من جوجل';
         _halted = true;
+      _haltedByGoogle = true;
         break;
       }
       if (page.status == 'load-error' ||
@@ -507,22 +566,50 @@ class ScraperState extends ChangeNotifier {
       if (found.isEmpty && page.status != 'load-error') {
         found = maps.parseHtmlLinks(await browser.currentHtml());
       }
-      _log('📋 منطقة ' +
-          (p + 1).toString() +
-          ': ' +
-          found.length.toString() +
-          ' منشأة');
       if (settings.debugMode) {
         _debug(
             '--- منطقة ${p + 1} ---\nstatus=${page.status} | links=${page.count} | leads=${found.length}\n');
       }
+      var fresh = 0;
+      var cached = 0;
+      var dupSkipped = 0;
       for (final l in found) {
         final key = _identityFor(l);
-        if (key.isEmpty || !seen.add(key)) continue;
+        if (key.isEmpty || !seen.add(key)) {
+          dupSkipped++;
+          continue;
+        }
         l.placeId = key;
-        _applyCache(l);
+        if (_applyCache(l)) {
+          cached++;
+        } else {
+          fresh++;
+        }
         leads.add(l);
       }
+      freshCount += fresh;
+      cachedCount += cached;
+      _log('📋 منطقة ' +
+          (p + 1).toString() +
+          '/' +
+          points.length.toString() +
+          ': ' +
+          found.length.toString() +
+          ' منشأة — ' +
+          fresh.toString() +
+          ' جديدة، ' +
+          cached.toString() +
+          ' من الكاش (بدون فتح صفحاتها)' +
+          (fresh == 0 && cached > 0 ? ' — جوجل رجّعت أماكن معروفة فقط' : ''),
+          phase: 'search',
+          level: fresh > 0 ? 'success' : 'info');
+      _log('روابط خام ' +
+          page.count.toString() +
+          ' ← فريدة ' +
+          (found.length - dupSkipped).toString() +
+          ' — وقف التمرير: ' +
+          MapsClient.stopReasonText(page.stopReason),
+          phase: 'search');
       if (page.status == 'ok') {
         _blockStrikes = 0;
         _noFeedStrikes = 0;
@@ -535,7 +622,7 @@ class ScraperState extends ChangeNotifier {
   }
 
   /// رسالة "ما ظهرت قائمة النتائج" — تخطيط سطح المكتب دائماً.
-  String _noFeedMessage(MapsBrowser b) {
+  String _noFeedMessage() {
     return 'ما ظهرت قائمة النتائج (سطح المكتب) — ابعت تقرير التشخيص من الإعدادات > متقدم';
   }
 
@@ -549,6 +636,7 @@ class ScraperState extends ChangeNotifier {
       if (page.status == 'blocked') {
         if (!await _handleBlock(b)) {
           _halted = true;
+      _haltedByGoogle = true;
           return null;
         }
         continue;
@@ -559,6 +647,7 @@ class ScraperState extends ChangeNotifier {
       lastError = 'جوجل رفضت الصفحة أكثر من 3 مرات — أوقفت المحاولة';
       status = 'توقف: حظر من جوجل';
       _halted = true;
+      _haltedByGoogle = true;
     }
     return null;
   }
@@ -579,10 +668,12 @@ class ScraperState extends ChangeNotifier {
       if (cancelled || _halted) break;
       if (!_detailQuotaOk()) {
         _halted = true;
+      _haltedByGoogle = true;
         break;
       }
       final l = leads[i];
-      _log('🏢 ' + (k + 1).toString() + '/' + pending.length.toString() + ': ' + l.title);
+      _log('🏢 ' + (k + 1).toString() + '/' + pending.length.toString() + ': ' + l.title,
+          phase: 'details');
       status = 'جمع تفاصيل الشركات (${k + 1} من ${pending.length})...';
       _notify();
 
@@ -594,6 +685,7 @@ class ScraperState extends ChangeNotifier {
         if (d.blocked) {
           if (!await _handleBlock(browser)) {
             _halted = true;
+      _haltedByGoogle = true;
             d = null;
             break;
           }
@@ -603,6 +695,7 @@ class ScraperState extends ChangeNotifier {
       }
       if (attempts >= 3 && d != null && d.blocked) {
         _halted = true;
+      _haltedByGoogle = true;
         lastError = 'جوجل رفضت صفحات التفاصيل أكثر من 3 مرات — أوقفت المهمة';
         status = 'توقف: حظر من جوجل';
       }
@@ -619,10 +712,12 @@ class ScraperState extends ChangeNotifier {
       if (d.ok) {
         _blockStrikes = 0;
         _applyDetails(l, d);
-        _log('   ' +
-            (l.phone.isEmpty ? 'هاتف ✗' : 'هاتف ✓ ' + l.phone) +
-            ' | ' +
-            (l.website.isEmpty ? 'موقع ✗' : 'موقع ✓'));
+        _log('   ' + l.title,
+            phase: 'details',
+            chips: [
+              l.phone.isEmpty ? '📞 ✗' : '📞 ✓',
+              l.website.isEmpty ? '🌐 ✗' : '🌐 ✓',
+            ]);
         // صفحة فاضية (بطيئة أو غير مكتملة) لا تُعلّم "تم": ستُعاد لاحقاً.
         final anyField = l.phone.isNotEmpty ||
             l.website.isNotEmpty ||
@@ -720,10 +815,10 @@ class ScraperState extends ChangeNotifier {
           l.fetchStatus = 'error';
         }
         l.updateScore();
-        _log('🌐 ' +
-            l.title +
-            ' — ' +
-            (l.emails.isEmpty ? 'إيميل ✗' : 'إيميل ✓'));
+        _log('🌐 ' + l.title + ' — ' + (l.emails.isEmpty ? '✉ ✗' : '✉ ✓') +
+            (l.fetchStatus.isEmpty ? '' : ' (' + l.fetchStatus + ')'),
+            phase: 'scan',
+            chips: [l.emails.isEmpty ? '✉ ✗' : '✉ ✓']);
         done++;
         progress = 0.7 + 0.2 * done / todo.length;
         status = 'فحص مواقع الشركات ($done من ${todo.length})...';
@@ -773,11 +868,21 @@ class ScraperState extends ChangeNotifier {
 
   Future<bool> _sleep(Duration d, {String? label}) async {
     final end = DateTime.now().add(d);
+    waitLabel = label ?? 'انتظار';
+    waitEndsAt = end;
     var lastSec = -1;
     while (true) {
-      if (cancelled) return false;
+      if (cancelled) {
+        waitLabel = '';
+        waitEndsAt = null;
+        return false;
+      }
       final left = end.difference(DateTime.now());
-      if (left <= Duration.zero) return true;
+      if (left <= Duration.zero) {
+        waitLabel = '';
+        waitEndsAt = null;
+        return true;
+      }
       // Update the label once per second: 500ms tick with a 30-minute wait
       // used to rebuild the UI 3600 times.
       if (label != null && (lastSec < 0 || (lastSec - left.inSeconds) >= 30)) {
@@ -883,9 +988,13 @@ class ScraperState extends ChangeNotifier {
     return MapsClient.placeKey(lead.mapsUrl, lead.title);
   }
 
-  void _applyCache(Lead l) {
+  bool _applyCache(Lead l) {
     final c = _cache.get(l.placeId);
-    if (c != null) l.copyFrom(c);
+    if (c != null) {
+      l.copyFrom(c);
+      return true;
+    }
+    return false;
   }
 
   Future<void> _cacheLeads() async {
@@ -962,6 +1071,8 @@ class ScraperState extends ChangeNotifier {
       'grid': jobGrid,
       'phase': phase,
       'index': index,
+      'freshCount': freshCount,
+      'cachedCount': cachedCount,
       'leads': leads.map((l) => l.toJson()).toList(),
     });
     _saveChain = _saveChain.then((_) async {
@@ -1002,6 +1113,8 @@ class ScraperState extends ChangeNotifier {
         jobGrid = (data['grid'] is int) ? data['grid'] as int : 1;
         jobPhase = (data['phase'] ?? 'done').toString();
         jobIndex = (data['index'] is int) ? data['index'] as int : 0;
+        freshCount = (data['freshCount'] is int) ? data['freshCount'] as int : 0;
+        cachedCount = (data['cachedCount'] is int) ? data['cachedCount'] as int : 0;
         leads.clear();
         final list = (data['leads'] ?? []) as List<dynamic>;
         for (final item in list) {
@@ -1018,16 +1131,26 @@ class ScraperState extends ChangeNotifier {
   /// Keeps the diagnostics report readable: HTML dumps from `probe()` are
   /// large, and a 500-place job would otherwise grow it without limit.
   /// سجل حي للأحداث يظهر بالشاشة الرئيسية أثناء التشغيل.
-  final List<String> activityLog = [];
+  final List<LogEntry> activityLog = [];
 
-  void _log(String msg) {
-    final t = DateTime.now();
-    final hh = t.hour.toString().padLeft(2, '0');
-    final mm = t.minute.toString().padLeft(2, '0');
-    final ss = t.second.toString().padLeft(2, '0');
-    activityLog.add('$hh:$mm:$ss  $msg');
-    if (activityLog.length > 200) {
-      activityLog.removeRange(0, activityLog.length - 200);
+  /// حالة الانتظار الحالية للعرض بالواجهة (سطر "الآن" + عدّاد).
+  String waitLabel = '';
+  DateTime? waitEndsAt;
+
+  /// توقف المهمة بسبب من قيود جوجل (حصة/حظر/فشل قائمة) — لا إلغاء ولا خطأ.
+  bool _haltedByGoogle = false;
+
+  /// مجاميع الكاش للمهمة (بند 7.1).
+  int freshCount = 0;
+  int cachedCount = 0;
+
+  void _log(String msg,
+      {String phase = 'system',
+      String level = 'info',
+      List<String> chips = const []}) {
+    activityLog.add(LogEntry(DateTime.now(), phase, level, msg, chips));
+    if (activityLog.length > 300) {
+      activityLog.removeRange(0, activityLog.length - 300);
     }
     notifyListeners();
   }
