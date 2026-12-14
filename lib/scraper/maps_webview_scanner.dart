@@ -19,8 +19,11 @@ class SearchPage {
   /// سبب وقف تمرير القائمة: end-of-list | bottom-stable | stable-5 |
   /// max-rounds | cancelled (فارغ لغير صفحات البحث).
   final String stopReason;
+
+  /// بطاقات [role=article] المرئية بعد التمرير — تشخيص فقط.
+  final int articles;
   const SearchPage(this.status, this.linksJson, this.url, this.count,
-      {this.stopReason = ''});
+      {this.stopReason = '', this.articles = 0});
 }
 
 class PlaceDetails {
@@ -889,10 +892,16 @@ return JSON.stringify({url:location.href.slice(0,160),title:document.title,place
     }
 
     if (isCancelled()) stopReason = 'cancelled';
+    // تشخيص فقط: عدد بطاقات النتائج المرئية بعد التمرير.
+    var articles = 0;
+    try {
+      final a = await _js(r'''(function(){try{return (document.querySelectorAll('article,[role="article"]').length||0).toString();}catch(e){return '0';}})()''');
+      articles = int.tryParse(a.trim()) ?? 0;
+    } catch (_) {}
     final links = jsonEncode(collected.values.toList());
     final count = collected.length;
     return SearchPage(count > 0 ? 'ok' : 'no-data', links, await _url(), count,
-        stopReason: stopReason);
+        stopReason: stopReason, articles: articles);
   }
 
   /// تشخيص كنز الصفحة: هل حالة الصفحة المضمّنة تحوي أسماء النتائج
