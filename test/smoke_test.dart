@@ -298,4 +298,9 @@ group('parser fixtures', () {
       expect(back.emailSource, 'site.com');
     });
 
+  test('cityNotFound: التحذير فقط عند فشل تحديد المدينة', () {
+    expect(cityNotFound('رام الله', null), isTrue);
+    expect(cityNotFound('رام الله', [31.9, 35.2]), isFalse);
+    expect(cityNotFound('', null), isFalse);
+  });
 }
