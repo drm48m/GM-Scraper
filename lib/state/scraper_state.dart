@@ -19,6 +19,14 @@ import 'place_cache.dart';
 /// إصدار التطبيق — يظهر بالتقرير والشاشة الرئيسية。
 const String kAppVersion = '1.6.0';
 
+/// عدد عمال فحص المواقع المتوازيين (فحص HTTP فقط — الفحص العميق متسلسل).
+const int kSiteScanWorkers = 8;
+
+/// هل فشل تحديد المدينة فعلاً؟ (التحذير يظهر فقط عند الفشل الحقيقي،
+/// فالحجم "صغير" يولّد نقطة واحدة دائماً حتى لو نجح التحديد).
+bool cityNotFound(String city, List<double>? center) =>
+    city.isNotEmpty && center == null;
+
 /// حدث بالسجل المباشر: وقت + مرحلة + مستوى + رسالة + رموز نتيجة.
 class LogEntry {
   final DateTime time;
@@ -353,6 +361,9 @@ class ScraperState extends ChangeNotifier {
             cachedCount.toString() +
             ' من الكاش',
             phase: 'done', level: 'success');
+        if (settings.debugMode) {
+          _debug('fresh_total=$freshCount | cached_total=$cachedCount\n');
+        }
         status = 'تم بنجاح ✅ — ${leads.length} نتيجة';
         progress = 1;
         await _saveJob('done', 0);
@@ -455,15 +466,17 @@ class ScraperState extends ChangeNotifier {
       }
     }
 
-    _log(jobCity.isNotEmpty && points.length == 1
-        ? '⚠️ ما انلقت المدينة — بحث بمنطقة وحدة'
-        : 'المدينة: ' +
-            (jobCity.isEmpty ? 'منطقة وحدة' : jobCity) +
-            ' — ' +
-            points.length.toString() +
-            ' منطقة بحث',
+    final cityMissing = cityNotFound(jobCity, center);
+    _log(
+        cityMissing
+            ? '⚠️ ما انلقت المدينة — بحث بمنطقة وحدة'
+            : 'المدينة: ' +
+                (jobCity.isEmpty ? 'منطقة وحدة' : jobCity) +
+                ' — ' +
+                points.length.toString() +
+                ' منطقة بحث',
         phase: 'prep',
-        level: jobCity.isNotEmpty && points.length == 1 ? 'warn' : 'info');
+        level: cityMissing ? 'warn' : 'info');
 
     for (var p = startPoint; p < points.length; p++) {
       if (cancelled || _halted) break;
@@ -566,9 +579,7 @@ class ScraperState extends ChangeNotifier {
       if (found.isEmpty && page.status != 'load-error') {
         found = maps.parseHtmlLinks(await browser.currentHtml());
       }
-      if (settings.debugMode) {
-        _debug(
-            '--- منطقة ${p + 1} ---\nstatus=${page.status} | links=${page.count} | leads=${found.length}\n');
+\n');
       }
       var fresh = 0;
       var cached = 0;
@@ -608,8 +619,26 @@ class ScraperState extends ChangeNotifier {
           ' ← فريدة ' +
           (found.length - dupSkipped).toString() +
           ' — وقف التمرير: ' +
-          MapsClient.stopReasonText(page.stopReason),
+          MapsClient.stopReasonText(page.stopReason) +
+          (page.articles > 0
+              ? ' — بطاقات بالصفحة: ' + page.articles.toString()
+              : ''),
           phase: 'search');
+      final uniqueCount = found.length - dupSkipped;
+      if (page.articles > uniqueCount) {
+        _log('⚠️ بالصفحة ' +
+            page.articles.toString() +
+            ' بطاقة بس انقرا ' +
+            uniqueCount.toString() +
+            ' مكان',
+            phase: 'search',
+            level: 'warn');
+      }
+      if (settings.debugMode) {
+        _debug('--- منطقة ${p + 1} ---\nraw=${page.count} | unique=' +
+            uniqueCount.toString() +
+            ' | fresh=$fresh | cached=$cached | stop=${page.stopReason} | articles=${page.articles}\n');
+      }
       if (page.status == 'ok') {
         _blockStrikes = 0;
         _noFeedStrikes = 0;
@@ -672,7 +701,7 @@ class ScraperState extends ChangeNotifier {
         break;
       }
       final l = leads[i];
-      _log('🏢 ' + (k + 1).toString() + '/' + pending.length.toString() + ': ' + l.title,
+      _log('🏢 ' + (k + 1).toString() + '/' + pending.length.toString() + ': ' + _iso(l.title),
           phase: 'details');
       status = 'جمع تفاصيل الشركات (${k + 1} من ${pending.length})...';
       _notify();
@@ -712,7 +741,7 @@ class ScraperState extends ChangeNotifier {
       if (d.ok) {
         _blockStrikes = 0;
         _applyDetails(l, d);
-        _log('   ' + l.title,
+        _log('   ' + _iso(l.title),
             phase: 'details',
             chips: [
               l.phone.isEmpty ? '📞 ✗' : '📞 ✓',
@@ -815,8 +844,8 @@ class ScraperState extends ChangeNotifier {
           l.fetchStatus = 'error';
         }
         l.updateScore();
-        _log('🌐 ' + l.title + ' — ' + (l.emails.isEmpty ? '✉ ✗' : '✉ ✓') +
-            (l.fetchStatus.isEmpty ? '' : ' (' + l.fetchStatus + ')'),
+        _log('🌐 ' + _iso(l.title) + ' — ' + _scanStatusLabel(l.fetchStatus) +
+            (l.scanNote.isEmpty ? '' : ' — ' + l.scanNote),
             phase: 'scan',
             chips: [l.emails.isEmpty ? '✉ ✗' : '✉ ✓']);
         done++;
@@ -828,7 +857,7 @@ class ScraperState extends ChangeNotifier {
     }
 
     if (todo.isNotEmpty) {
-      await Future.wait(List.generate(4, (_) => worker()));
+      await Future.wait(List.generate(kSiteScanWorkers, (_) => worker()));
     }
     await _saveJob('scan', done);
 
@@ -842,6 +871,13 @@ class ScraperState extends ChangeNotifier {
             i
       ];
       var di = 0;
+      var deepWithMail = 0;
+      if (deep.isNotEmpty) {
+        _log('🔬 فحص عميق: ' +
+            deep.length.toString() +
+            ' موقع بلا إيميل',
+            phase: 'scan');
+      }
       for (final i in deep) {
         if (cancelled) break;
         final l = leads[i];
@@ -849,16 +885,39 @@ class ScraperState extends ChangeNotifier {
         _notify();
         var site = l.website.trim();
         if (!site.startsWith('http')) site = 'https://$site';
+        final hadMail = l.emails.isNotEmpty;
         final html = await siteBrowser.renderSite(site);
-        if (html != null) {
+        if (html == null) {
+          _log('🔬 ' + _iso(l.title) + ' — ما انفتح الموقع',
+              phase: 'scan', level: 'warn');
+        } else {
           scanner.collectFromHtml(html, l, withSocials: settings.withSocials);
           l.fetchStatus = 'deep';
           l.updateScore();
+          if (l.emails.isNotEmpty) {
+            // قارن قبل وبعد collectFromHtml: الزيادة تعني إن الفحص العميق
+            // هو الذي وجد الإيميل.
+            if (!hadMail) deepWithMail++;
+            _log('🔬 ' + _iso(l.title) + ' — ✉ ✓ (فحص عميق)',
+                phase: 'scan', level: 'success');
+          } else {
+            _log('🔬 ' + _iso(l.title) + ' — ✉ ✗ (فحص عميق: ما ظهر إيميل)',
+                phase: 'scan');
+          }
         }
         di++;
         progress = 0.9 + 0.1 * di / deep.length;
         if (di % 5 == 0) await _saveJobThrottled('scan', done + di);
         _notify();
+      }
+      if (deep.isNotEmpty && !cancelled) {
+        _log('🔬 الفحص العميق: ' +
+            deepWithMail.toString() +
+            ' من ' +
+            deep.length.toString() +
+            ' طلع منها إيميل',
+            phase: 'scan',
+            level: deepWithMail > 0 ? 'success' : 'info');
       }
       await _saveJob('scan', done + di);
     }
@@ -1143,6 +1202,28 @@ class ScraperState extends ChangeNotifier {
   /// مجاميع الكاش للمهمة (بند 7.1).
   int freshCount = 0;
   int cachedCount = 0;
+
+  /// يعزل النص الديناميكي (أسماء الشركات) بأقواس Unicode ليبقى ترتيب
+  /// السطر العربي-الإنجليزي سليماً على الشاشة.
+  String _iso(String s) => '\u2068' + s + '\u2069';
+
+  /// أسماء حالات الفحص بالعربية للعرض (القيمة المحفوظة تبقى بالإنجليزي).
+  String _scanStatusLabel(String s) {
+    switch (s) {
+      case 'http':
+        return 'قُرئ الموقع';
+      case 'deep':
+        return 'فحص عميق';
+      case 'error':
+        return 'فشل فتح الموقع';
+      case 'no_website':
+        return 'بدون موقع';
+      case 'social_only':
+        return 'سوشيال فقط';
+      default:
+        return s;
+    }
+  }
 
   void _log(String msg,
       {String phase = 'system',
