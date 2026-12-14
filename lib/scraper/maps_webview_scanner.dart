@@ -893,10 +893,11 @@ return JSON.stringify({url:location.href.slice(0,160),title:document.title,place
 
     if (isCancelled()) stopReason = 'cancelled';
     // تشخيص فقط: عدد بطاقات النتائج المرئية بعد التمرير.
-    var articles = 0;
+    // -1 يعني فشل الاستعلام (لا تحذير ولا عرض بالسجل).
+    var articles = -1;
     try {
-      final a = await _js(r'''(function(){try{return (document.querySelectorAll('article,[role="article"]').length||0).toString();}catch(e){return '0';}})()''');
-      articles = int.tryParse(a.trim()) ?? 0;
+      final a = await _js(r'''(function(){try{return (document.querySelectorAll('div[role="article"]').length||0).toString();}catch(e){return '-1';}})()''');
+      articles = int.tryParse(a.trim()) ?? -1;
     } catch (_) {}
     final links = jsonEncode(collected.values.toList());
     final count = collected.length;
