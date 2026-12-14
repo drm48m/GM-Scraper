@@ -1,4 +1,5 @@
-import 'dart:async';\nimport 'dart:io';
+import 'dart:async';
+import 'dart:io';
 
 import '../state/scraper_state.dart' show kAppVersion;
 
@@ -306,7 +307,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
 class _LiveLogCard extends StatefulWidget {
   const _LiveLogCard();
-  \override
+  @override
   State<_LiveLogCard> createState() => _LiveLogCardState();
 }
 
@@ -314,7 +315,7 @@ class _LiveLogCardState extends State<_LiveLogCard> {
   bool _problemsOnly = false;
   Timer? _tick;
 
-  \override
+  @override
   void initState() {
     super.initState();
     _tick = Timer.periodic(const Duration(seconds: 1), (_) {
@@ -322,7 +323,7 @@ class _LiveLogCardState extends State<_LiveLogCard> {
     });
   }
 
-  \override
+  @override
   void dispose() {
     _tick?.cancel();
     super.dispose();
@@ -454,7 +455,7 @@ class _LiveLogCardState extends State<_LiveLogCard> {
     );
   }
 
-  \override
+  @override
   Widget build(BuildContext context) {
     final state = context.watch<ScraperState>();
     if (state.activityLog.isEmpty && state.status == 'جاهز للبدء') {
