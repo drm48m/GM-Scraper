@@ -579,8 +579,6 @@ class ScraperState extends ChangeNotifier {
       if (found.isEmpty && page.status != 'load-error') {
         found = maps.parseHtmlLinks(await browser.currentHtml());
       }
-\n');
-      }
       var fresh = 0;
       var cached = 0;
       var dupSkipped = 0;
