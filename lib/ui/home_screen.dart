@@ -1,4 +1,4 @@
-import 'dart:io';
+import 'dart:async';\nimport 'dart:io';
 
 import '../state/scraper_state.dart' show kAppVersion;
 
@@ -291,42 +291,273 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               ),
             ),
           ),
-          Consumer<ScraperState>(
-            builder: (context, state, _) {
-              if (state.activityLog.isEmpty) return const SizedBox.shrink();
-              final lines = state.activityLog.reversed.toList();
-              return Card(
-                child: ExpansionTile(
-                  initiallyExpanded: true,
-                  title: const Text('السجل المباشر',
-                      style: TextStyle(fontWeight: FontWeight.bold)),
-                  children: [
-                    SizedBox(
-                      height: 240,
-                      child: ListView.builder(
-                        padding: const EdgeInsets.all(8),
-                        itemCount: lines.length,
-                        itemBuilder: (_, i) => Padding(
-                          padding: const EdgeInsets.symmetric(vertical: 1),
-                          child: Text(
-                            lines[i],
-                            style: const TextStyle(
-                                fontSize: 11, fontFamily: 'monospace'),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              );
-            },
-          ),
+          const _LiveLogCard(),
           const SizedBox(height: 8),
           const Text(
             'نصيحة: ابدأ بحجم "صغير" لتجرّب. التطبيق بيأخذ استراحات وبيتأخر عشوائياً عمداً عشان جوجل ما تحظرك، فالمهمة الكبيرة بتاخد وقت.',
             style: TextStyle(color: Colors.black54),
           ),
         ],
+      ),
+    );
+  }
+}
+
+
+class _LiveLogCard extends StatefulWidget {
+  const _LiveLogCard();
+  \override
+  State<_LiveLogCard> createState() => _LiveLogCardState();
+}
+
+class _LiveLogCardState extends State<_LiveLogCard> {
+  bool _problemsOnly = false;
+  Timer? _tick;
+
+  \override
+  void initState() {
+    super.initState();
+    _tick = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (mounted) setState(() {});
+    });
+  }
+
+  \override
+  void dispose() {
+    _tick?.cancel();
+    super.dispose();
+  }
+
+  static Color _levelColor(String level) {
+    switch (level) {
+      case 'success':
+        return Colors.green;
+      case 'warn':
+        return Colors.orange;
+      case 'error':
+        return Colors.red;
+      default:
+        return Colors.grey;
+    }
+  }
+
+  static IconData _levelIcon(String level) {
+    switch (level) {
+      case 'success':
+        return Icons.check_circle_outline;
+      case 'warn':
+        return Icons.warning_amber_outlined;
+      case 'error':
+        return Icons.error_outline;
+      default:
+        return Icons.info_outline;
+    }
+  }
+
+  static String _two(int n) => n.toString().padLeft(2, '0');
+
+  static String _hms(Duration d) {
+    final h = d.inHours, m = d.inMinutes % 60, s = d.inSeconds % 60;
+    return h > 0 ? '$h:${_two(m)}:${_two(s)}' : '${_two(m)}:${_two(s)}';
+  }
+
+  void _copy(List<LogEntry> entries) {
+    final text = entries.map((e) {
+      final t =
+          '${_two(e.time.hour)}:${_two(e.time.minute)}:${_two(e.time.second)}';
+      final chips = e.chips.isEmpty ? '' : ' [' + e.chips.join(' ') + ']';
+      return '$t ${e.message}$chips';
+    }).join('\n');
+    Clipboard.setData(ClipboardData(text: text));
+    ScaffoldMessenger.of(context)
+        .showSnackBar(const SnackBar(content: Text('نُسخ السجل')));
+  }
+
+  void _expand(List<LogEntry> entries) {
+    showDialog<void>(
+      context: context,
+      builder: (_) => AlertDialog(
+        title: const Text('السجل المباشر'),
+        content: SizedBox(
+          width: double.maxFinite,
+          height: 420,
+          child: ListView.builder(
+            itemCount: entries.length,
+            itemBuilder: (_, i) => _line(entries[i], compact: false),
+          ),
+        ),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.of(context).pop(),
+              child: const Text('إغلاق')),
+        ],
+      ),
+    );
+  }
+
+  Widget _line(LogEntry e, {bool compact = true}) {
+    final t = _two(e.time.hour) + ':' + _two(e.time.minute);
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 2, horizontal: 4),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(_levelIcon(e.level), size: 15, color: _levelColor(e.level)),
+          const SizedBox(width: 6),
+          Expanded(
+            child: Text(e.message,
+                style: TextStyle(
+                    fontSize: compact ? 12 : 13, color: Colors.black87)),
+          ),
+          if (e.chips.isNotEmpty)
+            Text(e.chips.join(' '),
+                style: const TextStyle(fontSize: 11, color: Colors.black54)),
+          const SizedBox(width: 6),
+          Text(t, style: const TextStyle(fontSize: 10, color: Colors.black45)),
+        ],
+      ),
+    );
+  }
+
+  Widget _step(String label, String state2, String counter) {
+    IconData icon = Icons.radio_button_unchecked;
+    Color color = Colors.black26;
+    if (state2 == 'done') {
+      icon = Icons.check_circle;
+      color = Colors.green;
+    } else if (state2 == 'current') {
+      icon = Icons.timelapse;
+      color = Colors.teal;
+    } else if (state2 == 'skipped') {
+      icon = Icons.skip_next;
+      color = Colors.grey;
+    }
+    return Expanded(
+      child: Column(
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(icon, size: 16, color: color),
+              const SizedBox(width: 3),
+              Flexible(
+                child: Text(label,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 11, color: color)),
+              ),
+            ],
+          ),
+          Text(counter,
+              style: const TextStyle(fontSize: 10, color: Colors.black54)),
+        ],
+      ),
+    );
+  }
+
+  \override
+  Widget build(BuildContext context) {
+    final state = context.watch<ScraperState>();
+    if (state.activityLog.isEmpty && state.status == 'جاهز للبدء') {
+      return const SizedBox.shrink();
+    }
+    final entries = _problemsOnly
+        ? state.activityLog.reversed
+            .where((e) => e.level == 'warn' || e.level == 'error')
+            .toList()
+        : state.activityLog.reversed.toList();
+    final total = state.leads.length;
+    final detailsDone = state.leads.where((l) => l.detailsDone).length;
+    final scanned = state.leads.where((l) => l.fetchStatus.isNotEmpty).length;
+    final ph = state.jobPhase;
+    final scanSkipped = !state.settings.scanSites;
+    final waitEnd = state.waitEndsAt;
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                _step('البحث', ph == 'search' ? 'current' : 'done',
+                    '✓ ' + total.toString()),
+                _step(
+                    'التفاصيل',
+                    ph == 'enrich'
+                        ? 'current'
+                        : (ph == 'search' ? 'up' : 'done'),
+                    detailsDone.toString() + '/' + total.toString()),
+                _step(
+                    'المواقع',
+                    scanSkipped
+                        ? 'skipped'
+                        : (ph == 'scan'
+                            ? 'current'
+                            : (ph == 'done' ? 'done' : 'up')),
+                    scanned.toString()),
+                _step('الختام', ph == 'done' ? 'done' : 'up', '—'),
+              ],
+            ),
+            const Divider(height: 16),
+            Row(
+              children: [
+                const Icon(Icons.play_arrow, size: 16, color: Colors.teal),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(state.status,
+                      style: const TextStyle(
+                          fontSize: 12, fontWeight: FontWeight.w600)),
+                ),
+                if (waitEnd != null)
+                  Text(
+                    (state.waitLabel.isEmpty ? 'انتظار' : state.waitLabel) +
+                        ' ' +
+                        _hms(waitEnd.difference(DateTime.now())),
+                    style: const TextStyle(fontSize: 12, color: Colors.orange),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            Row(
+              children: [
+                ChoiceChip(
+                  label: const Text('الكل', style: TextStyle(fontSize: 11)),
+                  selected: !_problemsOnly,
+                  onSelected: (_) => setState(() => _problemsOnly = false),
+                ),
+                const SizedBox(width: 6),
+                ChoiceChip(
+                  label:
+                      const Text('المشاكل فقط', style: TextStyle(fontSize: 11)),
+                  selected: _problemsOnly,
+                  onSelected: (_) => setState(() => _problemsOnly = true),
+                ),
+                const Spacer(),
+                IconButton(
+                  tooltip: 'نسخ السجل',
+                  icon: const Icon(Icons.copy, size: 18),
+                  onPressed: () => _copy(entries),
+                ),
+                IconButton(
+                  tooltip: 'ملء الشاشة',
+                  icon: const Icon(Icons.open_in_full, size: 18),
+                  onPressed: () => _expand(entries),
+                ),
+              ],
+            ),
+            SizedBox(
+              height: 260,
+              child: entries.isEmpty
+                  ? const Center(
+                      child: Text('لا أحداث بعد',
+                          style: TextStyle(color: Colors.black45)))
+                  : ListView.builder(
+                      itemCount: entries.length,
+                      itemBuilder: (_, i) => _line(entries[i]),
+                    ),
+            ),
+          ],
+        ),
       ),
     );
   }
