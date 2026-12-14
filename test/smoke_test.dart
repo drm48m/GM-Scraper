@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:maps_lead_kit/core/selectors.dart';
 import 'package:maps_lead_kit/core/text_utils.dart';
@@ -7,7 +8,7 @@ import 'package:maps_lead_kit/export/csv_exporter.dart';
 import 'package:maps_lead_kit/models/lead.dart';
 import 'package:maps_lead_kit/state/place_cache.dart';
 import 'package:maps_lead_kit/state/scraper_state.dart'
-    show cityNotFound;
+    show cityNotFound, scanStatusLabel;
 import 'package:maps_lead_kit/scraper/maps_client.dart';
 import 'package:maps_lead_kit/scraper/site_scanner.dart';
 
@@ -304,5 +305,44 @@ group('parser fixtures', () {
     expect(cityNotFound('رام الله', null), isTrue);
     expect(cityNotFound('رام الله', [31.9, 35.2]), isFalse);
     expect(cityNotFound('', null), isFalse);
+  });
+  test('scanStatusLabel: وُجد إيميل أو بلا إيميل بالموقع حسب النتيجة', () {
+    final l = Lead(title: 'A');
+    l.fetchStatus = 'http';
+    expect(scanStatusLabel(l), 'بلا إيميل بالموقع');
+    l.emails = 'a@b.com';
+    expect(scanStatusLabel(l), 'وُجد إيميل');
+    l.fetchStatus = 'deep';
+    expect(scanStatusLabel(l), 'فحص عميق');
+    l.fetchStatus = 'error';
+    expect(scanStatusLabel(l), 'تعذّر فتح الموقع');
+    l.fetchStatus = 'no_website';
+    expect(scanStatusLabel(l), 'بدون موقع');
+    l.fetchStatus = 'social_only';
+    expect(scanStatusLabel(l), 'سوشيال فقط');
+  });
+
+  test('scanNote is diagnostic only — never in json or csv', () {
+    final l = Lead(title: 'A');
+    l.scanNote = 'timeout';
+    expect(l.toJson().containsKey('scanNote'), isFalse);
+    expect(l.toCsvRow().join(','), isNot(contains('timeout')));
+  });
+
+  test('fetch error codes are diagnostic', () {
+    expect(
+        SiteScanner.fetchErrCode(DioException.connectionTimeout(
+            timeout: const Duration(seconds: 12),
+            requestOptions: RequestOptions(path: '/'))),
+        'timeout');
+    expect(
+        SiteScanner.fetchErrCode(
+            DioException.badCertificate(requestOptions: RequestOptions(path: '/'))),
+        'ssl');
+    expect(
+        SiteScanner.fetchErrCode(DioException(
+            requestOptions: RequestOptions(path: '/'),
+            error: 'SocketException: Failed host lookup: example.com')),
+        'dns');
   });
 }
