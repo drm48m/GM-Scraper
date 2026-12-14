@@ -39,11 +39,11 @@ class PlaceCache {
     } catch (_) {}
   }
 
-  Lead? get(String key) {
+  Lead? get(String key, {DateTime? at}) {
     if (key.isEmpty) return null;
     final e = _items[key];
     if (e == null) return null;
-    final age = DateTime.now().millisecondsSinceEpoch - e.t;
+    final age = (at ?? DateTime.now()).millisecondsSinceEpoch - e.t;
     if (age > maxAge.inMilliseconds) return null;
     if (!e.lead.detailsDone) return null;
     return e.lead;
