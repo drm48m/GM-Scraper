@@ -93,6 +93,24 @@ class MapsClient {
     return m == null ? '' : m.group(0)!.replaceAll(RegExp(r'\s'), '');
   }
 
+  /// النص العربي لسبب وقف تمرير قائمة النتائج (بند 7.1).
+  static String stopReasonText(String r) {
+    switch (r) {
+      case 'end-of-list':
+        return 'وصلت نهاية القائمة';
+      case 'bottom-stable':
+        return 'القاع بلا جديد';
+      case 'stable-5':
+        return '5 جولات بلا جديد';
+      case 'cancelled':
+        return 'أُلغي';
+      case 'max-rounds':
+        return 'الحد الأقصى 25 جولة';
+      default:
+        return r;
+    }
+  }
+
   List<Lead> parseLinks(String linksJson) {
     dynamic decoded;
     try {
