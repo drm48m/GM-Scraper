@@ -5,6 +5,7 @@ import 'package:maps_lead_kit/core/selectors.dart';
 import 'package:maps_lead_kit/core/text_utils.dart';
 import 'package:maps_lead_kit/export/csv_exporter.dart';
 import 'package:maps_lead_kit/models/lead.dart';
+import 'package:maps_lead_kit/state/place_cache.dart';
 import 'package:maps_lead_kit/scraper/maps_client.dart';
 import 'package:maps_lead_kit/scraper/site_scanner.dart';
 
@@ -265,7 +266,30 @@ group('parser fixtures', () {
       ]));
       expect(leads.length, 1);
       expect(leads.first.title, 'Office of Education leaders Riyadh');
-    });;
+    });
+
+    test('stop reason has Arabic text', () {
+      expect(MapsClient.stopReasonText('end-of-list'), 'وصلت نهاية القائمة');
+      expect(MapsClient.stopReasonText('bottom-stable'), 'القاع بلا جديد');
+      expect(MapsClient.stopReasonText('stable-5'), '5 جولات بلا جديد');
+      expect(MapsClient.stopReasonText('max-rounds'), 'الحد الأقصى 25 جولة');
+      expect(MapsClient.stopReasonText('cancelled'), 'أُلغي');
+    });
+
+    test('place cache round trip and expiry', () {
+      final c = PlaceCache();
+      final l = Lead(
+          title: 'مؤسسة الاختبار',
+          placeId: 'k1',
+          mapsUrl: 'https://www.google.com/maps/place/x',
+          detailsDone: true);
+      c.put(l);
+      expect(c.get('k1')?.title, 'مؤسسة الاختبار');
+      expect(
+          c.get('k1',
+              at: DateTime.now().add(const Duration(days: 31))),
+          isNull);
+    });
 
     test('lead round trip keeps email confidence and source', () {
       final l = Lead(title: 'A', emailConfidence: 90, emailSource: 'site.com');
