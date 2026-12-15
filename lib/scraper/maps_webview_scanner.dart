@@ -379,6 +379,9 @@ return JSON.stringify({url:location.href.slice(0,160),title:document.title,place
         allowFileAccess: false,
         allowFileAccessFromFileURLs: false,
         allowUniversalAccessFromFileURLs: false,
+        // الصور غير مطلوبة لاستخراج الإيميل (بند 3) — موقع الشركات فقط؛
+        // متصفح الخرائط (_desktop == true) يبقى بلا تغيير.
+        blockNetworkImage: !_desktop,
       ),
       initialUserScripts: UnmodifiableListView<UserScript>([
         UserScript(
@@ -388,13 +391,62 @@ return JSON.stringify({url:location.href.slice(0,160),title:document.title,place
           injectionTime: UserScriptInjectionTime.AT_DOCUMENT_START,
         ),
       ]),
+      contentBlockers: _desktop
+          ? null
+          : UnmodifiableListView<ContentBlocker>([
+              // حماية المضيفين الداخليين تُنفَّذ داخل WebView بدون المرور
+              // على Dart (بند 4) — نفس الحظر القديم حرفياً.
+              ContentBlocker(
+                trigger: ContentBlockerTrigger(
+                    urlFilter:
+                        r'https?://(localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\])([:/]|$)'),
+                action: ContentBlockerAction(
+                    type: ContentBlockerActionType.BLOCK),
+              ),
+              ContentBlocker(
+                trigger: ContentBlockerTrigger(
+                    urlFilter: r'https?://10\.\d{1,3}\.\d{1,3}\.\d{1,3}'),
+                action: ContentBlockerAction(
+                    type: ContentBlockerActionType.BLOCK),
+              ),
+              ContentBlocker(
+                trigger: ContentBlockerTrigger(
+                    urlFilter:
+                        r'https?://192\.168\.\d{1,3}\.\d{1,3}'),
+                action: ContentBlockerAction(
+                    type: ContentBlockerActionType.BLOCK),
+              ),
+              ContentBlocker(
+                trigger: ContentBlockerTrigger(
+                    urlFilter:
+                        r'https?://172\.(1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3}'),
+                action: ContentBlockerAction(
+                    type: ContentBlockerActionType.BLOCK),
+              ),
+              ContentBlocker(
+                trigger: ContentBlockerTrigger(
+                    urlFilter:
+                        r'https?://169\.254\.\d{1,3}\.\d{1,3}'),
+                action: ContentBlockerAction(
+                    type: ContentBlockerActionType.BLOCK),
+              ),
+              ContentBlocker(
+                trigger: ContentBlockerTrigger(
+                    urlFilter:
+                        r'https?://[^/]*\.(local|lan|internal|home)([:/]|$)'),
+                action: ContentBlockerAction(
+                    type: ContentBlockerActionType.BLOCK),
+              ),
+            ]),
       shouldOverrideUrlLoading: (controller, navigationAction) async {
         final requestUrl = navigationAction.request.url?.toString() ?? '';
         return await _isAllowedNavigation(requestUrl)
             ? NavigationActionPolicy.ALLOW
             : NavigationActionPolicy.CANCEL;
       },
-      shouldInterceptRequest: (controller, request) async {
+      // موقع الشركات (_desktop == false): الحماية عبر contentBlockers
+      // فقط (بند 4) — المعالج يبقى لمتصفح الخرائط.
+      shouldInterceptRequest: !_desktop ? null : (controller, request) async {
         // حماية الموارد الفرعية: منع المضيفين الداخليين فقط، مع السماح
         // بموارد data/blob والمضيفين العامة (جوجل، مواقع الشركات).
         try {
@@ -1013,7 +1065,20 @@ return JSON.stringify({url:location.href.slice(0,160),title:document.title,place
       await _js('window.scrollBy(0, document.body.scrollHeight);');
       await Future.delayed(const Duration(milliseconds: 1200));
     }
-    final html = await currentHtml();
+    // حدّ الحجم: مليونا حرف فقط لصفحات الشركات (بند 3) — صفحات جوجل
+    // تبقى بـcurrentHtml() غير المحدودة.
+    final html = await _js(
+        '(function(){try{return document.documentElement.outerHTML.slice(0,2000000);}catch(e){return "";}})()');
     return html.isEmpty ? null : html;
+  }
+
+  /// تفريغ الصفحة من الذاكرة بين مواقع الشركات (بند 3) — يُتجاهل الفشل.
+  Future<void> clearPage() async {
+    try {
+      final c = _c;
+      if (c == null) return;
+      await c.loadUrl(urlRequest: URLRequest(url: WebUri('about:blank')));
+      await Future.delayed(const Duration(milliseconds: 300));
+    } catch (_) {}
   }
 }
