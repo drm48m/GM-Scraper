@@ -382,18 +382,9 @@ return JSON.stringify({url:location.href.slice(0,160),title:document.title,place
         // الصور غير مطلوبة لاستخراج الإيميل (بند 3) — موقع الشركات فقط؛
         // متصفح الخرائط (_desktop == true) يبقى بلا تغيير.
         blockNetworkImage: !_desktop,
-      ),
-      initialUserScripts: UnmodifiableListView<UserScript>([
-        UserScript(
-          source: _desktop
-              ? 'window.__gmDesktop=true;window.__gmMedia="$_desktopMedia";'
-              : 'window.__gmDesktop=false;',
-          injectionTime: UserScriptInjectionTime.AT_DOCUMENT_START,
-        ),
-      ]),
-      contentBlockers: _desktop
-          ? null
-          : UnmodifiableListView<ContentBlocker>([
+        contentBlockers: _desktop
+            ? null
+            : [
               // حماية المضيفين الداخليين تُنفَّذ داخل WebView بدون المرور
               // على Dart (بند 4) — نفس الحظر القديم حرفياً.
               ContentBlocker(
@@ -437,7 +428,16 @@ return JSON.stringify({url:location.href.slice(0,160),title:document.title,place
                 action: ContentBlockerAction(
                     type: ContentBlockerActionType.BLOCK),
               ),
-            ]),
+            ],
+      ),
+      initialUserScripts: UnmodifiableListView<UserScript>([
+        UserScript(
+          source: _desktop
+              ? 'window.__gmDesktop=true;window.__gmMedia="$_desktopMedia";'
+              : 'window.__gmDesktop=false;',
+          injectionTime: UserScriptInjectionTime.AT_DOCUMENT_START,
+        ),
+      ]),
       shouldOverrideUrlLoading: (controller, navigationAction) async {
         final requestUrl = navigationAction.request.url?.toString() ?? '';
         return await _isAllowedNavigation(requestUrl)
