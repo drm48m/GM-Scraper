@@ -311,20 +311,40 @@ class _LiveLogCard extends StatefulWidget {
   State<_LiveLogCard> createState() => _LiveLogCardState();
 }
 
-class _LiveLogCardState extends State<_LiveLogCard> {
+class _LiveLogCardState extends State<_LiveLogCard>
+    with WidgetsBindingObserver {
   bool _problemsOnly = false;
   Timer? _tick;
 
   @override
   void initState() {
     super.initState();
-    _tick = Timer.periodic(const Duration(seconds: 1), (_) {
+    WidgetsBinding.instance.addObserver(this);
+    _startTick();
+  }
+
+  /// لا مؤقت شغّال بالخلفية (بند 5) — يُلغى عند الذهاب ويُعاد عند العودة.
+  void _startTick() {
+    _tick ??= Timer.periodic(const Duration(seconds: 1), (_) {
       if (mounted) setState(() {});
     });
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _startTick();
+      if (mounted) setState(() {});
+    } else if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.inactive) {
+      _tick?.cancel();
+      _tick = null;
+    }
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _tick?.cancel();
     super.dispose();
   }
