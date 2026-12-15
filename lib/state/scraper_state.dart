@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
@@ -193,9 +194,20 @@ class ScraperState extends ChangeNotifier {
 
   Future<void> saveSettings() => settings.save();
 
+  DateTime _lastUiNotify = DateTime.fromMillisecondsSinceEpoch(0);
+
   void _notify() {
-    notifyListeners();
     _pushNotification();
+    // بالخلفية: حدّث الواجهة مرة كل 5 ثوانٍ كحد أقصى (بند 5) — الإشعار
+    // يبقى محدّثاً دائماً. null (قبل أول إطار) يُعامل كأن التطبيق ظاهر.
+    final lc = WidgetsBinding.instance.lifecycleState;
+    final background = lc != null && lc != AppLifecycleState.resumed;
+    if (background) {
+      final now = DateTime.now();
+      if (now.difference(_lastUiNotify).inSeconds < 5) return;
+      _lastUiNotify = now;
+    }
+    notifyListeners();
   }
 
   Future<void> _pushNotification() async {
@@ -227,6 +239,8 @@ class ScraperState extends ChangeNotifier {
   /// لما المهمة تخلص والتطبيق بالخلفية نخلي الإشعار ظاهر بالنتيجة،
   /// وأول ما ترجع للتطبيق منسكّر الخدمة.
   Future<void> onAppResumed() async {
+    // عند العودة من الخلفية: تحديث فوري واحد للواجهة (بند 5).
+    notifyListeners();
     if (_serviceHeld && !running) {
       _serviceHeld = false;
       try {
@@ -319,6 +333,8 @@ class ScraperState extends ChangeNotifier {
           !_halted &&
           settings.scanSites &&
           leads.isNotEmpty) {
+        // تحرير متصفح الخرائط الثقيل قبل فحص مواقع الشركات (بند 2).
+        await browser.dispose();
         await _phaseScan(scanner, siteBrowser);
       }
 
@@ -333,6 +349,8 @@ class ScraperState extends ChangeNotifier {
         final savedError = lastError;
         _log('🔎 فحص مبكر للمواقع — التفاصيل متوقفة مؤقتاً',
             phase: 'scan', level: 'warn');
+        // تحرير متصفح الخرائط الثقيل قبل فحص مواقع الشركات (بند 2).
+        await browser.dispose();
         await _phaseScan(scanner, siteBrowser);
         status = savedStatus;
         lastError = savedError;
@@ -389,6 +407,13 @@ class ScraperState extends ChangeNotifier {
               deepTotal.toString() +
               '\n');
           _debug('scan_errors: ' + _scanErrorsDebug(leads) + '\n');
+          _debug('peak_rss_mb=' +
+              peakRssMb.toString() +
+              ' | deep_max_html_kb=' +
+              deepMaxHtmlKb.toString() +
+              ' | deep_max_secs=' +
+              deepMaxSecs.toStringAsFixed(1) +
+              '\n');
         }
         status = 'تم بنجاح ✅ — ${leads.length} نتيجة';
         progress = 1;
@@ -432,6 +457,7 @@ class ScraperState extends ChangeNotifier {
   Future<void> _phaseSearch(
       MapsClient maps, MapsBrowser browser, int startPoint) async {
     phaseLabel = 'البحث';
+    _memLog('search');
     List<double>? center;
     if (jobCity.isNotEmpty) {
       try {
@@ -709,6 +735,7 @@ class ScraperState extends ChangeNotifier {
 
   Future<void> _phaseEnrich(MapsBrowser browser) async {
     phaseLabel = 'جمع التفاصيل';
+    _memLog('details');
     final limit = min(leads.length, settings.maxSites);
     final pending = <int>[
       for (var i = 0; i < limit; i++)
@@ -850,6 +877,7 @@ class ScraperState extends ChangeNotifier {
 
   Future<void> _phaseScan(SiteScanner scanner, MapsBrowser siteBrowser) async {
     phaseLabel = 'فحص المواقع';
+    _memLog('scan');
     final limit = min(leads.length, settings.maxSites);
     final todo = <int>[
       for (var i = 0; i < limit; i++)
@@ -887,6 +915,7 @@ class ScraperState extends ChangeNotifier {
 
     if (settings.deepScan && !cancelled) {
       phaseLabel = 'فحص عميق';
+      _memLog('scan');
       final deep = <int>[
         for (var i = 0; i < limit; i++)
           if (leads[i].emails.isEmpty &&
@@ -911,10 +940,42 @@ class ScraperState extends ChangeNotifier {
         var site = l.website.trim();
         if (!site.startsWith('http')) site = 'https://$site';
         final hadMail = l.emails.isNotEmpty;
-        final html = await siteBrowser.renderSite(site);
+        final sw = Stopwatch()..start();
+        String? html;
+        var timedOut = false;
+        try {
+          // مهلة كلية لكل موقع (بند 3): 40 ثانية.
+          html = await siteBrowser
+              .renderSite(site)
+              .timeout(const Duration(seconds: 40));
+        } on TimeoutException {
+          timedOut = true;
+          // أعد إنشاء المتصفح بعد المهلة (بند 3).
+          await siteBrowser.dispose();
+        } catch (_) {}
+        sw.stop();
+        final secs = sw.elapsedMilliseconds / 1000.0;
+        if (secs > deepMaxSecs) deepMaxSecs = secs;
+        final kb = html == null ? 0 : html.length ~/ 1024;
+        if (kb > deepMaxHtmlKb) deepMaxHtmlKb = kb;
+        final mb = (ProcessInfo.currentRss / 1048576).round();
+        if (mb > peakRssMb) peakRssMb = mb;
+        final metrics = '⏱ ' +
+            secs.toStringAsFixed(1) +
+            ' ث، ' +
+            kb.toString() +
+            ' KB، ' +
+            mb.toString() +
+            ' MB';
         if (html == null) {
-          _log('🔬 ' + _iso(l.title) + ' — ما انفتح الموقع',
-              phase: 'scan', level: 'warn');
+          _log('🔬 ' +
+              _iso(l.title) +
+              ' — ' +
+              (timedOut ? 'تعذّر فتح الموقع (مهلة)' : 'ما انفتح الموقع') +
+              ' — ' +
+              metrics,
+              phase: 'scan',
+              level: 'warn');
         } else {
           scanner.collectFromHtml(html, l, withSocials: settings.withSocials);
           l.fetchStatus = 'deep';
@@ -923,14 +984,25 @@ class ScraperState extends ChangeNotifier {
             // قارن قبل وبعد collectFromHtml: الزيادة تعني إن الفحص العميق
             // هو الذي وجد الإيميل.
             if (!hadMail) deepWithMail++;
-            _log('🔬 ' + _iso(l.title) + ' — ✉ ✓ (فحص عميق)',
-                phase: 'scan', level: 'success');
+            _log('🔬 ' +
+                _iso(l.title) +
+                ' — ✉ ✓ (فحص عميق) — ' +
+                metrics,
+                phase: 'scan',
+                level: 'success');
           } else {
-            _log('🔬 ' + _iso(l.title) + ' — ✉ ✗ (فحص عميق: ما ظهر إيميل)',
+            _log('🔬 ' +
+                _iso(l.title) +
+                ' — ✉ ✗ (فحص عميق: ما ظهر إيميل) — ' +
+                metrics,
                 phase: 'scan');
           }
         }
+        // تفريغ الصفحة من الذاكرة بعد كل موقع (بند 3).
+        await siteBrowser.clearPage();
         di++;
+        // إعادة إنشاء المتصفح كل 5 مواقع (بند 3).
+        if (di % 5 == 0) await siteBrowser.dispose();
         progress = 0.9 + 0.1 * di / deep.length;
         if (di % 5 == 0) await _saveJobThrottled('scan', done + di);
         _notify();
@@ -1232,9 +1304,19 @@ class ScraperState extends ChangeNotifier {
   /// السطر العربي-الإنجليزي سليماً على الشاشة.
   String _iso(String s) => '\u2068' + s + '\u2069';
 
-  /// تشخيص فقط: نتائج الفحص العميق للتقرير — لا يُحفظان بملف المهمة.
+  /// تشخيص فقط: نتائج الفحص العميق والتقرير — لا تُحفظ بملف المهمة.
   int deepWithMail = 0;
   int deepTotal = 0;
+  int peakRssMb = 0;
+  int deepMaxHtmlKb = 0;
+  double deepMaxSecs = 0;
+
+  /// سطر تشخيصي: استهلاك الذاكرة اللحظي (بند 1).
+  void _memLog(String phase) {
+    final mb = (ProcessInfo.currentRss / 1048576).round();
+    if (mb > peakRssMb) peakRssMb = mb;
+    _log('🧠 الذاكرة: ' + mb.toString() + ' MB', phase: phase);
+  }
 
   /// تقرير تشخيصي: توزيع حالات الفحص.
   String _scanStatusDebug(List<Lead> leads) {
