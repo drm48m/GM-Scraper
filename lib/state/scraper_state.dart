@@ -11,6 +11,7 @@ import 'package:wakelock_plus/wakelock_plus.dart';
 
 import '../core/task_handler.dart';
 import '../core/text_utils.dart';
+import '../models/job_meta.dart';
 import '../models/lead.dart';
 import '../scraper/maps_client.dart';
 import '../scraper/maps_webview_scanner.dart';
@@ -18,7 +19,12 @@ import '../scraper/site_scanner.dart';
 import 'place_cache.dart';
 
 /// إصدار التطبيق — يظهر بالتقرير والشاشة الرئيسية。
-const String kAppVersion = '1.6.0';
+const String kAppVersion = '1.6.1';
+
+/// الحد الأقصى للمهام المحفوظة (المنتهية وغير المكتملة معاً) — كل مهمة
+/// بتخزّن نتائجها كاملة بملف. لا يُحذف أي مهمة تلقائياً أبداً — المستخدم
+/// يحذف يدوياً من البطاقات أو "النتائج المحفوظة".
+const int kMaxSavedJobs = 20;
 
 /// عدد عمال فحص المواقع المتوازيين (فحص HTTP فقط — الفحص العميق متسلسل).
 const int kSiteScanWorkers = 8;
@@ -56,6 +62,22 @@ class LogEntry {
   final List<String> chips;
   LogEntry(this.time, this.phase, this.level, this.message,
       [this.chips = const []]);
+
+  Map<String, dynamic> toJson() => {
+        'time': time.toIso8601String(),
+        'phase': phase,
+        'level': level,
+        'message': message,
+        'chips': chips,
+      };
+
+  factory LogEntry.fromJson(Map<String, dynamic> j) => LogEntry(
+        DateTime.tryParse((j['time'] ?? '').toString()) ?? DateTime.now(),
+        (j['phase'] ?? 'system').toString(),
+        (j['level'] ?? 'info').toString(),
+        (j['message'] ?? '').toString(),
+        [for (final c in ((j['chips'] ?? []) as List)) c.toString()],
+      );
 }
 
 class ScrapeSettings {
@@ -162,6 +184,10 @@ class ScraperState extends ChangeNotifier {
   String jobPhase = 'done';
   int jobIndex = 0;
 
+  /// كل المهام المحفوظة + المهمة النشطة (بند 4).
+  final List<JobMeta> jobs = [];
+  String activeJobId = '';
+
   final Random _rng = Random();
   List<int> _detailTimes = [];
   int _googlePages = 0;
@@ -169,9 +195,26 @@ class ScraperState extends ChangeNotifier {
   int _probesLeft = 3;
   bool _halted = false;
   bool _serviceHeld = false;
-  String _lastPushed = '';
   Future<void> _saveChain = Future.value();
   DateTime _lastSaveAt = DateTime.fromMillisecondsSinceEpoch(0);
+
+  // --- سجل النشاط المحفوظ لكل مهمة (بند 4) ---
+  bool _logDirty = false;
+  DateTime _lastLogWriteAt = DateTime.fromMillisecondsSinceEpoch(0);
+
+  // --- تشخيص الخلفية (بند 11) ---
+  DateTime? _backgroundAt;
+  int lifecycleGaps = 0;
+  String lastAbnormalExit = 'none';
+  String _abnormalPhase = '';
+  Timer? _heartbeat;
+  DateTime _lastBeatAt = DateTime.fromMillisecondsSinceEpoch(0);
+  int _beatTicks = 0;
+
+  // --- إشعار الخدمة (بند 10) ---
+  String _lastPushTitle = '';
+  String _lastPushText = '';
+  DateTime _lastPushAt = DateTime.fromMillisecondsSinceEpoch(0);
 
   /// Consecutive search areas that showed no result list even after a retry.
   int _noFeedStrikes = 0;
@@ -186,8 +229,35 @@ class ScraperState extends ChangeNotifier {
     await settings.load();
     await _cache.load();
     await _loadDetailTimes();
+    await _migrateLegacyJob();
+    await _loadJobs();
+    await _checkAbnormalExit();
     await loadJob();
+    // علامة الإغلاق غير الطبيعي (بند 11).
+    if (lastAbnormalExit != 'none') {
+      _log('⚠️ التطبيق أُغلق بشكل غير طبيعي أثناء ' +
+          _phaseName(_abnormalPhase) +
+          ' (آخر نشاط: ' +
+          lastAbnormalExit +
+          ')',
+          level: 'warn');
+    }
     notifyListeners();
+  }
+
+  String _phaseName(String p) {
+    switch (p) {
+      case 'search':
+        return 'البحث';
+      case 'enrich':
+        return 'جمع التفاصيل';
+      case 'scan':
+        return 'فحص المواقع';
+      case 'done':
+        return 'الختام';
+      default:
+        return p.isEmpty ? 'المهمة' : p;
+    }
   }
 
   void refresh() => _notify();
@@ -210,11 +280,45 @@ class ScraperState extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> _pushNotification() async {
-    if (status == _lastPushed) return;
-    _lastPushed = status;
+  String _pushTitle() {
+    if (!running) {
+      if (lastError != null || _halted) return 'GM Scraper — متوقفة';
+      return 'GM Scraper — اكتملت ✅';
+    }
+    return 'GM Scraper — ' + (progress * 100).round().toString() + '%';
+  }
+
+  /// نص الإشعار — [extra] جزء اختياري للوقت المتبقي (بند 6 بمرحلة C2).
+  String _pushBody({String extra = ''}) {
+    final suffix = extra.isEmpty ? '' : ' · ' + extra;
+    if (!running) {
+      if (lastError != null || _halted) return (lastError ?? status) + suffix;
+      return leads.length.toString() +
+          ' نتيجة · ' +
+          withEmail.toString() +
+          ' إيميل' +
+          suffix;
+    }
+    return status + ' · ' + withEmail.toString() + ' إيميل' + suffix;
+  }
+
+  /// إشعار الخدمة الأمامية (بند 10): العنوان نسبة والنص حالة + عدّاد إيميلات.
+  /// التحديث فقط عند التغيّر وبحد أقصى كل ثانيتين — الحالة النهائية دائماً.
+  Future<void> _pushNotification({String extra = ''}) async {
+    final title = _pushTitle();
+    final text = _pushBody(extra: extra);
+    final isFinal = !running;
+    final now = DateTime.now();
+    if (!isFinal) {
+      if (title == _lastPushTitle && text == _lastPushText) return;
+      if (now.difference(_lastPushAt).inSeconds < 2) return;
+    }
+    _lastPushTitle = title;
+    _lastPushText = text;
+    _lastPushAt = now;
     try {
-      await FlutterForegroundTask.updateService(notificationText: status);
+      await FlutterForegroundTask.updateService(
+          notificationTitle: title, notificationText: text);
     } catch (_) {}
   }
 
@@ -222,10 +326,11 @@ class ScraperState extends ChangeNotifier {
     try {
       if (await FlutterForegroundTask.isRunningService) {
         await FlutterForegroundTask.updateService(
+            notificationTitle: 'GM Scraper — 0%',
             notificationText: 'جاري جمع البيانات...');
       } else {
         await FlutterForegroundTask.startService(
-          notificationTitle: 'GM Scraper',
+          notificationTitle: 'GM Scraper — 0%',
           callback: startCallback,
           notificationText: 'جاري جمع البيانات...',
         );
@@ -239,6 +344,11 @@ class ScraperState extends ChangeNotifier {
   /// لما المهمة تخلص والتطبيق بالخلفية نخلي الإشعار ظاهر بالنتيجة،
   /// وأول ما ترجع للتطبيق منسكّر الخدمة.
   Future<void> onAppResumed() async {
+    final bg = _backgroundAt;
+    _backgroundAt = null;
+    if (bg != null) {
+      _log('📱 رجع للمقدمة بعد ' + _fmtDur(DateTime.now().difference(bg)));
+    }
     // عند العودة من الخلفية: تحديث فوري واحد للواجهة (بند 5).
     notifyListeners();
     if (_serviceHeld && !running) {
@@ -249,11 +359,79 @@ class ScraperState extends ChangeNotifier {
     }
   }
 
+  /// بند 11: سطر دورة الحياة عند الذهاب للخلفية.
+  void onAppPaused() {
+    _backgroundAt = DateTime.now();
+    _log('📱 التطبيق راح للخلفية — المرحلة: ' +
+        (phaseLabel.isEmpty ? '—' : phaseLabel));
+  }
+
+  String _fmtDur(Duration d) {
+    if (d.inHours > 0) {
+      return d.inHours.toString() + ' س ' + (d.inMinutes % 60).toString() + ' د';
+    }
+    if (d.inMinutes > 0) {
+      return d.inMinutes.toString() + ' د ' + (d.inSeconds % 60).toString() + ' ث';
+    }
+    return d.inSeconds.toString() + ' ث';
+  }
+
+  /// نبضة القلب (بند 11): كشف تجميد النظام + سطر دوري كل 5 دقائق.
+  void _beat() {
+    if (!running) return;
+    final now = DateTime.now();
+    final gap = now.difference(_lastBeatAt);
+    _lastBeatAt = now;
+    _beatTicks++;
+    if (gap.inSeconds > 45) {
+      lifecycleGaps++;
+      _log('⚠️ تأخر التطبيق ' +
+          gap.inSeconds.toString() +
+          ' ث — احتمال أن النظام جمّد التطبيق بالخلفية',
+          level: 'warn');
+    }
+    if (_beatTicks % 10 == 0) {
+      final mb = (ProcessInfo.currentRss / 1048576).round();
+      final lc = WidgetsBinding.instance.lifecycleState;
+      final bg = lc != null && lc != AppLifecycleState.resumed;
+      _log('💓 يعمل — ' +
+          (phaseLabel.isEmpty ? '—' : phaseLabel) +
+          ' — ' +
+          mb.toString() +
+          ' MB — ' +
+          (bg ? 'خلفية' : 'مقدمة'));
+    }
+  }
+
   // ------------------------------------------------------------------ run ----
 
   Future<void> run(String query, String city,
       {int grid = 1, String startPhase = 'search', int startIndex = 0}) async {
     if (running || query.trim().isEmpty) return;
+    final q = stripInvisible(query);
+    final c = stripInvisible(city);
+    // سلامة: مهمة غير مكتملة بنفس البحث والمدينة تُكمَّل — لا بطاقة مكررة.
+    var isResume = !(startPhase == 'search' && startIndex == 0);
+    final existing = _findIncompleteJob(q, c);
+    if (!isResume && existing != null) {
+      await openJob(existing.id);
+      startPhase = jobPhase;
+      startIndex = jobIndex;
+      isResume = true;
+    }
+    if (!isResume) {
+      final created = await _createJob(q, c, grid);
+      if (!created) {
+        status =
+            'المهام المحفوظة وصلت الحد ($kMaxSavedJobs) — احذف مهمة قديمة أولاً';
+        _notify();
+        return;
+      }
+    } else {
+      jobQuery = q;
+      jobCity = c;
+      jobGrid = grid;
+    }
     running = true;
     cancelled = false;
     _halted = false;
@@ -261,32 +439,25 @@ class ScraperState extends ChangeNotifier {
     _googlePages = 0;
     _blockStrikes = 0;
     _probesLeft = 3;
-    final prevQuery = jobQuery;
-    final prevCity = jobCity;
-    jobQuery = stripInvisible(query);
-    jobCity = stripInvisible(city);
-    jobGrid = grid;
-    if (startPhase == 'search' && startIndex == 0) {
-      activityLog.clear();
-    }
+    // علامة الجريان للإغلاق غير الطبيعي (بند 11).
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool('run_active', true);
+      await prefs.setString('run_phase', startPhase);
+      await prefs.setString('run_at', DateTime.now().toIso8601String());
+    } catch (_) {}
+    // نبضة القلب (بند 11).
+    _lastBeatAt = DateTime.now();
+    _beatTicks = 0;
+    _heartbeat?.cancel();
+    _heartbeat = Timer.periodic(const Duration(seconds: 30), (_) => _beat());
     _log('🚀 ' +
         jobQuery +
         (jobCity.isEmpty ? '' : ' — ' + jobCity) +
         ' (شبكة ' + grid.toString() + '×' + grid.toString() + ')', phase: 'prep');
-    // أمان: مهمة غير مكتملة بنفس البحث تُكمَّل — لا تُمسح أبداً.
-    if (startPhase == 'search' &&
-        startIndex == 0 &&
-        jobPhase != 'done' &&
-        prevQuery == jobQuery &&
-        prevCity == jobCity &&
-        leads.isNotEmpty) {
-      startPhase = jobPhase;
-      startIndex = jobIndex;
-    }
-    if (startPhase == 'search' && startIndex == 0) {
+    if (!isResume) {
       debugReport = '';
       lastPageType = '';
-      leads.clear();
     }
     if (settings.debugMode) {
       _debug('GM Scraper v' +
@@ -414,6 +585,11 @@ class ScraperState extends ChangeNotifier {
               ' | deep_max_secs=' +
               deepMaxSecs.toStringAsFixed(1) +
               '\n');
+          _debug('last_abnormal_exit=' +
+              lastAbnormalExit +
+              ' | lifecycle_gaps=' +
+              lifecycleGaps.toString() +
+              '\n');
         }
         status = 'تم بنجاح ✅ — ${leads.length} نتيجة';
         progress = 1;
@@ -432,12 +608,20 @@ class ScraperState extends ChangeNotifier {
       };
       await _saveJob(ph, ph == 'search' ? 0 : jobIndex);
     } finally {
+      _heartbeat?.cancel();
+      _heartbeat = null;
       await browser.dispose();
       await siteBrowser.dispose();
       await _cacheLeads();
       try {
         await WakelockPlus.disable();
       } catch (_) {}
+      // الإغلاق طبيعي — أغلق علامة الجريان واكتب السجل فوراً (بند 11).
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setBool('run_active', false);
+      } catch (_) {}
+      await _flushLog(force: true);
       final st = WidgetsBinding.instance.lifecycleState;
       final inBackground = st != null && st != AppLifecycleState.resumed;
       if (inBackground) {
@@ -449,6 +633,7 @@ class ScraperState extends ChangeNotifier {
       }
       running = false;
       _notify();
+      await _pushNotification();
     }
   }
 
@@ -1171,12 +1356,110 @@ class ScraperState extends ChangeNotifier {
 
   // ---------------------------------------------------------- job control ----
 
+  Future<Directory> _jobsDir() async {
+    final dir = await getApplicationDocumentsDirectory();
+    final jobsDir = Directory('${dir.path}/jobs');
+    if (!await jobsDir.exists()) await jobsDir.create(recursive: true);
+    return jobsDir;
+  }
+
+  JobMeta? jobById(String id) {
+    for (final j in jobs) {
+      if (j.id == id) return j;
+    }
+    return null;
+  }
+
+  /// البطاقات: الجارية أولاً، ثم الأحدث نشاطاً (updatedAt تنازلياً).
+  List<JobMeta> get sortedJobs {
+    final list = List<JobMeta>.from(jobs);
+    list.sort((a, b) {
+      final ra = (running && a.id == activeJobId) ? 0 : 1;
+      final rb = (running && b.id == activeJobId) ? 0 : 1;
+      if (ra != rb) return ra.compareTo(rb);
+      return b.updatedAt.compareTo(a.updatedAt);
+    });
+    return list;
+  }
+
+  /// المهام غير المكتملة (تظهر ببطاقات الاستئناف).
+  List<JobMeta> get incompleteJobs =>
+      sortedJobs.where((j) => j.phase != 'done').toList();
+
+  /// "النتائج المحفوظة": المهام المنتهية بنتائجها (تشمل الملغاة بـX).
+  List<JobMeta> get savedResultsJobs => sortedJobs
+      .where((j) => j.phase == 'done' && j.totalLeads > 0)
+      .toList();
+
+  /// قاعدة السلامة: مهمة غير مكتملة بنفس البحث والمدينة تُكمَّل —
+  /// لا تُنشأ بطاقة مكررة أبداً.
+  JobMeta? _findIncompleteJob(String query, String city) {
+    for (final j in jobs) {
+      if (j.phase != 'done' && j.query == query && j.city == city) return j;
+    }
+    return null;
+  }
+
+  /// مهمة جديدة تُنشأ وتضاف للقائمة. false = بلغنا الحد الأقصى.
+  Future<bool> _createJob(String query, String city, int grid) async {
+    if (jobs.length >= kMaxSavedJobs) return false;
+    final id = 'job_' + DateTime.now().millisecondsSinceEpoch.toString();
+    activeJobId = id;
+    jobQuery = query;
+    jobCity = city;
+    jobGrid = grid;
+    jobPhase = 'search';
+    jobIndex = 0;
+    freshCount = 0;
+    cachedCount = 0;
+    leads.clear();
+    activityLog.clear();
+    lastError = null;
+    lastPageType = '';
+    jobs.insert(0, JobMeta(id: id, query: query, city: city, grid: grid));
+    await _saveJob('search', 0);
+    return true;
+  }
+
+  /// فتح مهمة محفوظة (نتائجها وسجلها) — تُرفض لو في مهمة جارية غيرها.
+  Future<bool> openJob(String id) async {
+    if (running && id != activeJobId) return false;
+    if (id == activeJobId && leads.isNotEmpty) return true;
+    activeJobId = id;
+    await loadJob();
+    _notify();
+    return true;
+  }
+
+  /// حذف مهمة وملف سجلها — يدوياً فقط (لا حذف تلقائي أبداً).
+  Future<void> deleteJob(String id) async {
+    if (running && id == activeJobId) return;
+    try {
+      final dir = await _jobsDir();
+      for (final name in ['$id.json', '$id.json.tmp', '$id.log.json', '$id.log.json.tmp']) {
+        final f = File('${dir.path}/$name');
+        if (await f.exists()) await f.delete();
+      }
+    } catch (_) {}
+    jobs.removeWhere((j) => j.id == id);
+    if (id == activeJobId) {
+      activeJobId = '';
+      leads.clear();
+      activityLog.clear();
+      jobQuery = '';
+      jobCity = '';
+      jobGrid = 1;
+      jobPhase = 'done';
+      jobIndex = 0;
+    }
+    status = 'تم حذف المهمة';
+    _notify();
+  }
+
   Future<void> clearResults() async {
     leads.clear();
-    jobQuery = '';
-    jobCity = '';
-    jobPhase = 'done';
-    jobIndex = 0;
+    freshCount = 0;
+    cachedCount = 0;
     lastError = null;
     lastPageType = '';
     await _saveJob('done', 0);
@@ -1186,26 +1469,113 @@ class ScraperState extends ChangeNotifier {
 
   bool get canResume => jobPhase != 'done' && jobQuery.isNotEmpty && !running;
 
-  Future<void> resumeJob() async {
+  /// ترحيل: ملف job_state.json القديم يصير مهمة أولى ثم يُحذف القديم.
+  /// المهمة المنقولة تبدأ بسجل فارغ (لا سجل قديم لنرحّله).
+  Future<void> _migrateLegacyJob() async {
+    try {
+      final dir = await getApplicationDocumentsDirectory();
+      final legacy = File('${dir.path}/job_state.json');
+      if (!await legacy.exists()) return;
+      final data =
+          jsonDecode(await legacy.readAsString()) as Map<String, dynamic>;
+      final id = 'job_' + DateTime.now().millisecondsSinceEpoch.toString();
+      final now = DateTime.now().toIso8601String();
+      data['id'] = id;
+      data['createdAt'] = now;
+      data['updatedAt'] = now;
+      data['cancelled'] = false;
+      final jobsDir = await _jobsDir();
+      final tmp = File('${jobsDir.path}/$id.json.tmp');
+      await tmp.writeAsString(jsonEncode(data), flush: true);
+      await tmp.rename('${jobsDir.path}/$id.json');
+      await legacy.delete();
+    } catch (_) {}
+  }
+
+  Future<void> _loadJobs() async {
+    jobs.clear();
+    try {
+      final dir = await _jobsDir();
+      await for (final f in dir.list()) {
+        if (f is! File) continue;
+        final name = f.path.split('/').last;
+        if (!name.endsWith('.json') || name.endsWith('.log.json')) continue;
+        final id = name.substring(0, name.length - 5);
+        try {
+          final data =
+              jsonDecode(await f.readAsString()) as Map<String, dynamic>;
+          final leadsList = ((data['leads'] ?? []) as List);
+          var wp = 0, we = 0;
+          for (final item in leadsList) {
+            final m = Map<String, dynamic>.from(item as Map);
+            if ((m['phone'] ?? '').toString().isNotEmpty) wp++;
+            if ((m['emails'] ?? '').toString().isNotEmpty) we++;
+          }
+          jobs.add(JobMeta.fromJson({
+            ...data,
+            'id': (data['id'] ?? id).toString().isEmpty ? id : data['id'] ?? id,
+            'totalLeads': leadsList.length,
+            'withPhone': wp,
+            'withEmail': we,
+          }));
+        } catch (_) {}
+      }
+    } catch (_) {}
+    // النشطة: أول مهمة غير مكتملة (الأحدث نشاطاً)، وإلا الأحدث.
+    if (jobs.isNotEmpty) {
+      final sorted = List<JobMeta>.from(jobs)
+        ..sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
+      JobMeta? pick;
+      for (final j in sorted) {
+        if (j.phase != 'done') {
+          pick = j;
+          break;
+        }
+      }
+      pick ??= sorted.first;
+      activeJobId = pick.id;
+    }
+  }
+
+  /// علامة run_active بقيت true = التطبيق انقتل أثناء مهمة (بند 11).
+  Future<void> _checkAbnormalExit() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      if (prefs.getBool('run_active') ?? false) {
+        _abnormalPhase = prefs.getString('run_phase') ?? '';
+        final at = prefs.getString('run_at') ?? '';
+        lastAbnormalExit = at.isEmpty ? 'none' : at;
+      }
+      await prefs.setBool('run_active', false);
+    } catch (_) {}
+  }
+
+  Future<void> resumeJob([String? id]) async {
     if (running) return;
+    if (id != null && id != activeJobId) {
+      final ok = await openJob(id);
+      if (!ok) return;
+    }
     await run(jobQuery, jobCity,
         grid: jobGrid, startPhase: jobPhase, startIndex: jobIndex);
   }
 
   String get jobDetails {
-    final phaseName = jobPhase == 'search'
-        ? 'البحث في الخرائط'
-        : (jobPhase == 'enrich'
-            ? 'جمع تفاصيل الشركات'
-            : (jobPhase == 'scan' ? 'فحص مواقع الشركات' : 'منتهية'));
+    final phaseName = _phaseName(jobPhase);
     return 'المهمة: $jobQuery${jobCity.isEmpty ? '' : ' — $jobCity'}'
         '\nالمرحلة: $phaseName ($jobIndex خطوة منجزة)'
         '\nالنتائج المحفوظة: ${leads.length}';
   }
 
-  Future<void> cancelJob() async {
+  Future<void> cancelJob([String? id]) async {
+    if (id != null && id != activeJobId) {
+      final ok = await openJob(id);
+      if (!ok) return;
+    }
     jobPhase = 'done';
     jobIndex = 0;
+    final meta = jobById(activeJobId);
+    if (meta != null) meta.cancelled = true;
     await _saveJob('done', 0);
     status = 'تم إلغاء المهمة غير المكتملة';
     _notify();
@@ -1218,10 +1588,25 @@ class ScraperState extends ChangeNotifier {
   }
 
   /// يحفظ حالة المهمة (النسخة تُبنى فوراً والكتابة تتسلسل لتفادي التداخل).
+  /// كل مهمة بملف خاص: jobs/<id>.json (بند 4).
   Future<void> _saveJob(String phase, int index) {
+    final prevPhase = jobPhase;
     jobPhase = phase;
     jobIndex = index;
+    final now = DateTime.now();
+    final meta = jobById(activeJobId);
+    if (meta != null) {
+      meta.phase = phase;
+      meta.index = index;
+      meta.totalLeads = leads.length;
+      meta.withPhone = withPhone;
+      meta.withEmail = withEmail;
+      meta.freshCount = freshCount;
+      meta.cachedCount = cachedCount;
+      meta.updatedAt = now;
+    }
     final snapshot = jsonEncode({
+      'id': activeJobId,
       'query': jobQuery,
       'city': jobCity,
       'grid': jobGrid,
@@ -1229,19 +1614,32 @@ class ScraperState extends ChangeNotifier {
       'index': index,
       'freshCount': freshCount,
       'cachedCount': cachedCount,
+      'createdAt': meta?.createdAt.toIso8601String() ?? now.toIso8601String(),
+      'updatedAt': now.toIso8601String(),
+      'cancelled': meta?.cancelled ?? false,
       'leads': leads.map((l) => l.toJson()).toList(),
     });
     _saveChain = _saveChain.then((_) async {
       try {
-        final dir = await getApplicationDocumentsDirectory();
-        final file = File('${dir.path}/job_state.json');
+        final dir = await _jobsDir();
+        if (activeJobId.isEmpty) return;
+        final file = File('${dir.path}/$activeJobId.json');
         // Write to a temp file then rename: a kill mid-write cannot corrupt
         // the saved job.
         final tmp = File('${file.path}.tmp');
         await tmp.writeAsString(snapshot, flush: true);
         await tmp.rename(file.path);
       } catch (_) {}
+      // علامة الجريان + المرحلة للإغلاق غير الطبيعي (بند 11).
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setString('run_phase', phase);
+        await prefs.setString('run_at', DateTime.now().toIso8601String());
+      } catch (_) {}
     });
+    if (prevPhase != phase) {
+      _flushLog(force: true);
+    }
     return _saveChain;
   }
 
@@ -1259,8 +1657,13 @@ class ScraperState extends ChangeNotifier {
 
   Future<void> loadJob() async {
     try {
-      final dir = await getApplicationDocumentsDirectory();
-      final file = File('${dir.path}/job_state.json');
+      if (activeJobId.isEmpty) {
+        leads.clear();
+        activityLog.clear();
+        return;
+      }
+      final dir = await _jobsDir();
+      final file = File('${dir.path}/$activeJobId.json');
       if (await file.exists()) {
         final data =
             jsonDecode(await file.readAsString()) as Map<String, dynamic>;
@@ -1276,11 +1679,61 @@ class ScraperState extends ChangeNotifier {
         for (final item in list) {
           leads.add(Lead.fromJson(Map<String, dynamic>.from(item as Map)));
         }
+        await _loadJobLog();
         status = canResume
             ? 'مهمة غير مكتملة (${leads.length} نتيجة) — اضغط استئناف'
             : 'تم استرجاع ${leads.length} نتيجة محفوظة';
         _notify();
       }
+    } catch (_) {}
+  }
+
+  /// سجل النشاط المحفوظ لكل مهمة (بند 4): jobs/<id>.log.json.
+  Future<void> _loadJobLog() async {
+    activityLog.clear();
+    _logDirty = false;
+    try {
+      if (activeJobId.isEmpty) return;
+      final dir = await _jobsDir();
+      final f = File('${dir.path}/$activeJobId.log.json');
+      if (!await f.exists()) return;
+      final list = jsonDecode(await f.readAsString()) as List<dynamic>;
+      for (final item in list) {
+        activityLog
+            .add(LogEntry.fromJson(Map<String, dynamic>.from(item as Map)));
+      }
+      if (activityLog.length > 300) {
+        activityLog.removeRange(0, activityLog.length - 300);
+      }
+      // سطر فاصل عند إعادة التشغيل: آخر سطر محفوظ قديم = إغلاق غير طبيعي.
+      if (activityLog.isNotEmpty && jobPhase != 'done') {
+        final last = activityLog.last.time;
+        if (DateTime.now().difference(last).inMinutes >= 2) {
+          activityLog.add(LogEntry(DateTime.now(), 'system', 'info',
+              '— أُعيد تشغيل التطبيق، استئناف المهمة —'));
+        }
+      }
+    } catch (_) {}
+  }
+
+  /// كتابة مخففة للسجل: كل 5 ثوانٍ كحد أقصى، أو فوراً عند force.
+  Future<void> _flushLog({bool force = false}) async {
+    try {
+      if (!_logDirty && !force) return;
+      if (!force &&
+          DateTime.now().difference(_lastLogWriteAt).inSeconds < 5) {
+        return;
+      }
+      if (activeJobId.isEmpty) return;
+      _logDirty = false;
+      _lastLogWriteAt = DateTime.now();
+      final dir = await _jobsDir();
+      final f = File('${dir.path}/$activeJobId.log.json');
+      final tmp = File('${f.path}.tmp');
+      await tmp.writeAsString(
+          jsonEncode(activityLog.map((e) => e.toJson()).toList()),
+          flush: true);
+      await tmp.rename(f.path);
     } catch (_) {}
   }
 
@@ -1374,6 +1827,8 @@ class ScraperState extends ChangeNotifier {
     if (activityLog.length > 300) {
       activityLog.removeRange(0, activityLog.length - 300);
     }
+    _logDirty = true;
+    _flushLog();
     notifyListeners();
   }
 
