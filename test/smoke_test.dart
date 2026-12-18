@@ -5,10 +5,11 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:maps_lead_kit/core/selectors.dart';
 import 'package:maps_lead_kit/core/text_utils.dart';
 import 'package:maps_lead_kit/export/csv_exporter.dart';
+import 'package:maps_lead_kit/models/job_meta.dart';
 import 'package:maps_lead_kit/models/lead.dart';
 import 'package:maps_lead_kit/state/place_cache.dart';
 import 'package:maps_lead_kit/state/scraper_state.dart'
-    show cityNotFound, scanStatusLabel;
+    show cityNotFound, scanStatusLabel, kMaxSavedJobs;
 import 'package:maps_lead_kit/scraper/maps_client.dart';
 import 'package:maps_lead_kit/scraper/site_scanner.dart';
 
@@ -344,5 +345,15 @@ group('parser fixtures', () {
             requestOptions: RequestOptions(path: '/'),
             error: 'SocketException: Failed host lookup: example.com')),
         'dns');
+  });
+  test('JobMeta round trip and saved-job limit', () {
+    final j = JobMeta(id: 'job_1', query: 'مطاعم', city: 'رام الله', grid: 2);
+    final back = JobMeta.fromJson(j.toJson());
+    expect(back.id, 'job_1');
+    expect(back.query, 'مطاعم');
+    expect(back.city, 'رام الله');
+    expect(back.grid, 2);
+    expect(back.phase, 'search');
+    expect(kMaxSavedJobs, 20);
   });
 }
