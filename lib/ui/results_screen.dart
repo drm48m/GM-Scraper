@@ -11,13 +11,26 @@ import '../state/scraper_state.dart';
 enum _Sort { score, rating, name }
 
 class ResultsScreen extends StatefulWidget {
-  const ResultsScreen({super.key});
+  /// معرّف المهمة المعروضة — تُفتح نتائجها عبر openJob (بند 4).
+  final String? jobId;
+  const ResultsScreen({super.key, this.jobId});
 
   @override
   State<ResultsScreen> createState() => _ResultsScreenState();
 }
 
 class _ResultsScreenState extends State<ResultsScreen> {
+  @override
+  void initState() {
+    super.initState();
+    final id = widget.jobId;
+    if (id != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) context.read<ScraperState>().openJob(id);
+      });
+    }
+  }
+
   String _query = '';
   bool _onlyEmail = false;
   bool _onlyPhone = false;
