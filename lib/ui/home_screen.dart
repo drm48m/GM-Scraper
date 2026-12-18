@@ -9,6 +9,8 @@ import 'package:provider/provider.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../export/csv_exporter.dart';
+import '../models/job_meta.dart';
 import '../state/scraper_state.dart';
 import 'onboarding_screen.dart';
 import 'results_screen.dart';
@@ -47,6 +49,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
       context.read<ScraperState>().onAppResumed();
+    } else if (state == AppLifecycleState.paused) {
+      context.read<ScraperState>().onAppPaused();
     }
   }
 
@@ -97,38 +101,214 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       );
       return;
     }
-    if (state.canResume &&
-        (state.jobQuery != _queryCtrl.text.trim() ||
-            state.jobCity != _cityCtrl.text.trim())) {
-      final ok = await showDialog<bool>(
-        context: context,
-        builder: (ctx) => AlertDialog(
-          title: const Text('في مهمة غير مكتملة'),
-          content: const Text(
-              'بدء بحث جديد سيحل محل المهمة المحفوظة. استمر؟ (للاستئناف اضغط إلغاء ثم زر الاستئناف)'),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx, false),
-              child: const Text('إلغاء'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.pop(ctx, true),
-              child: const Text('ابدأ جديداً'),
-            ),
-          ],
-        ),
+    if (state.running) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('في مهمة جارية — لا يمكن بدء بحث آخر')),
       );
-      if (ok != true) return;
+      return;
     }
     FocusScope.of(context).unfocus();
     await state.run(_queryCtrl.text, _cityCtrl.text, grid: _grid);
     if (!mounted) return;
+    if (state.status.contains('وصلت الحد')) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(state.status)),
+      );
+      return;
+    }
     final onTop = ModalRoute.of(context)?.isCurrent ?? false;
     if (onTop && state.leads.isNotEmpty) {
       Navigator.of(context).push(
-        MaterialPageRoute(builder: (_) => const ResultsScreen()),
+        MaterialPageRoute(
+            builder: (_) => ResultsScreen(jobId: state.activeJobId)),
       );
     }
+  }
+
+  String _relTime(DateTime t) {
+    final d = DateTime.now().difference(t);
+    if (d.inMinutes < 1) return 'الآن';
+    if (d.inMinutes < 60) return 'قبل ' + d.inMinutes.toString() + ' د';
+    if (d.inHours < 24) return 'قبل ' + d.inHours.toString() + ' س';
+    return 'قبل ' + d.inDays.toString() + ' يوم';
+  }
+
+  String _phaseAr(String p) {
+    switch (p) {
+      case 'search':
+        return 'البحث في الخرائط';
+      case 'enrich':
+        return 'جمع التفاصيل';
+      case 'scan':
+        return 'فحص مواقع الشركات';
+      default:
+        return 'منتهية';
+    }
+  }
+
+  Future<void> _confirmDelete(ScraperState state, JobMeta job) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('حذف المهمة؟'),
+        content: Text('رح تُحذف المهمة ونتائجها (' +
+            job.totalLeads.toString() +
+            ') نهائياً.'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('لا'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('نعم، احذف'),
+          ),
+        ],
+      ),
+    );
+    if (ok == true) await state.deleteJob(job.id);
+  }
+
+  Future<void> _openResults(ScraperState state, JobMeta job) async {
+    final ok = await state.openJob(job.id);
+    if (!ok || !mounted) return;
+    await Navigator.of(context)
+        .push(MaterialPageRoute(builder: (_) => ResultsScreen(jobId: job.id)));
+  }
+
+  Future<void> _exportJob(ScraperState state, JobMeta job) async {
+    final ok = await state.openJob(job.id);
+    if (!ok) return;
+    try {
+      final path = await CsvExporter.save(state.leads,
+          label: job.query + ' ' + job.city,
+          phoneMark: state.settings.csvPhoneMark);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(CsvExporter.isPublicPath(path)
+              ? 'انحفظ في مجلد Downloads/GM-Scraper'
+              : 'انحفظ داخل مجلد التطبيق — للتصدير الخارجي استخدم المشاركة من شاشة النتائج')));
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('تعذر حفظ الملف: ' + e.toString())));
+    }
+  }
+
+  Widget _jobCard(ScraperState state, JobMeta job) {
+    final isActive = state.running && job.id == state.activeJobId;
+    return Card(
+      color: isActive ? Colors.amber.shade50 : null,
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              job.query + (job.city.isEmpty ? '' : ' — ' + job.city),
+              style: const TextStyle(fontWeight: FontWeight.bold),
+            ),
+            const SizedBox(height: 4),
+            Text(_phaseAr(job.phase) +
+                ' (' +
+                job.index.toString() +
+                ' خطوة منجزة) — شركات ' +
+                job.totalLeads.toString() +
+                ' — هاتف ' +
+                job.withPhone.toString() +
+                ' — إيميل ' +
+                job.withEmail.toString()),
+            Text('آخر نشاط: ' + _relTime(job.updatedAt),
+                style: const TextStyle(color: Colors.black54, fontSize: 12)),
+            const SizedBox(height: 8),
+            Wrap(spacing: 8, runSpacing: 4, children: [
+              if (isActive) ...[
+                const Chip(label: Text('جارية الآن')),
+              ] else ...[
+                FilledButton(
+                  onPressed: state.running
+                      ? null
+                      : () async {
+                          await state.resumeJob(job.id);
+                          if (!mounted) return;
+                          final onTop =
+                              ModalRoute.of(context)?.isCurrent ?? false;
+                          if (onTop && state.leads.isNotEmpty) {
+                            Navigator.of(context).push(MaterialPageRoute(
+                                builder: (_) => ResultsScreen(jobId: job.id)));
+                          }
+                        },
+                  child: const Text('استئناف'),
+                ),
+                if (state.running)
+                  const Text('في مهمة جارية',
+                      style: TextStyle(color: Colors.black54, fontSize: 12)),
+              ],
+              if (job.totalLeads > 0)
+                TextButton(
+                  onPressed: () => _openResults(state, job),
+                  child: const Text('فتح النتائج'),
+                ),
+              TextButton(
+                onPressed: state.running && isActive
+                    ? null
+                    : () async {
+                        await state.cancelJob(job.id);
+                      },
+                child: const Text('إلغاء المهمة'),
+              ),
+              TextButton(
+                onPressed: () => _confirmDelete(state, job),
+                child: const Text('حذف', style: TextStyle(color: Colors.red)),
+              ),
+            ]),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _savedCard(ScraperState state, JobMeta job) {
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              job.query +
+                  (job.city.isEmpty ? '' : ' — ' + job.city) +
+                  (job.cancelled ? ' (ملغاة)' : ''),
+              style: const TextStyle(fontWeight: FontWeight.bold),
+            ),
+            const SizedBox(height: 4),
+            Text('نتائج ' +
+                job.totalLeads.toString() +
+                ' — هاتف ' +
+                job.withPhone.toString() +
+                ' — إيميل ' +
+                job.withEmail.toString() +
+                ' — ' +
+                _relTime(job.updatedAt)),
+            const SizedBox(height: 8),
+            Wrap(spacing: 8, runSpacing: 4, children: [
+              FilledButton(
+                onPressed: () => _openResults(state, job),
+                child: const Text('فتح النتائج'),
+              ),
+              TextButton(
+                onPressed: () => _exportJob(state, job),
+                child: const Text('تصدير CSV'),
+              ),
+              TextButton(
+                onPressed: () => _confirmDelete(state, job),
+                child: const Text('حذف', style: TextStyle(color: Colors.red)),
+              ),
+            ]),
+          ],
+        ),
+      ),
+    );
   }
 
   @override
@@ -212,44 +392,21 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             ),
           ],
           const SizedBox(height: 12),
-          if (state.canResume)
-            Card(
-              color: Colors.amber.shade50,
-              child: Padding(
-                padding: const EdgeInsets.all(12),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Text('في مهمة غير مكتملة',
-                        style: TextStyle(fontWeight: FontWeight.bold)),
-                    const SizedBox(height: 4),
-                    Text(state.jobDetails),
-                    const SizedBox(height: 8),
-                    Row(children: [
-                      FilledButton(
-                        onPressed: () async {
-                          await state.resumeJob();
-                          if (!mounted) return;
-                          final nav = Navigator.of(context);
-                          final onTop =
-                              ModalRoute.of(context)?.isCurrent ?? false;
-                          if (onTop && state.leads.isNotEmpty) {
-                            nav.push(MaterialPageRoute(
-                                builder: (_) => const ResultsScreen()));
-                          }
-                        },
-                        child: const Text('استئناف'),
-                      ),
-                      const SizedBox(width: 8),
-                      TextButton(
-                        onPressed: state.cancelJob,
-                        child: const Text('إلغاء المهمة'),
-                      ),
-                    ]),
-                  ],
-                ),
-              ),
-            ),
+          // بطاقات المهام غير المكتملة (بند 4) — الجارية أولاً ثم الأحدث.
+          if (state.incompleteJobs.isNotEmpty) ...[
+            const SizedBox(height: 4),
+            const Text('المهام',
+                style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+            const SizedBox(height: 8),
+            for (final job in state.incompleteJobs) _jobCard(state, job),
+          ],
+          if (state.savedResultsJobs.isNotEmpty) ...[
+            const SizedBox(height: 4),
+            const Text('النتائج المحفوظة',
+                style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+            const SizedBox(height: 8),
+            for (final job in state.savedResultsJobs) _savedCard(state, job),
+          ],
           Card(
             child: Padding(
               padding: const EdgeInsets.all(12),
