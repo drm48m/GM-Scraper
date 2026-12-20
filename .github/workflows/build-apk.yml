@@ -154,14 +154,43 @@ jobs:
           echo "=== extracted service lines (hotfix6) ==="
           grep -B1 -A4 'ForegroundService' apk_manifest.txt | while IFS= read -r line; do
             echo "::notice title=apk-check::$line"
-          done
+          done || true
           echo "=== extracted permissions (hotfix6) ==="
           grep 'uses-permission' apk_manifest.txt | while IFS= read -r line; do
             echo "::notice title=apk-check::$line"
-          done
+          done || true
           fail=0
-          grep -q 'ForegroundService' apk_manifest.txt || { echo "::error title=apk-check::ForegroundService missing from APK manifest"; fail=1; }
-          grep -q 'dataSync' apk_manifest.txt || { echo "::error title=apk-check::foregroundServiceType dataSync missing"; fail=1; }
+          SVC=$(grep 'com.pravera.flutter_foreground_task.service.ForegroundService"' apk_manifest.txt | head -1) || true
+          if [ -z "$SVC" ]; then
+            echo "::error title=apk-check::ForegroundService missing from APK manifest"
+            fail=1
+          fi
+          # aapt2 يعرض foregroundServiceType كقناع hex (dataSync = 1) لا كنص
+          FSTLINE=$(grep 'foregroundServiceType' apk_manifest.txt | head -1) || true
+          if [ -z "$FSTLINE" ]; then
+            echo "::error title=apk-check::foregroundServiceType attribute missing"
+            fail=1
+          else
+            FSTVAL=${FSTLINE##*=}
+            case "$FSTVAL" in
+              0x*|0X*)
+                if [ $((FSTVAL & 1)) -ne 1 ]; then
+                  echo "::error title=apk-check::foregroundServiceType does not include dataSync (value=$FSTVAL)"
+                  fail=1
+                else
+                  echo "::notice title=apk-check::foregroundServiceType OK — dataSync bit set (value=$FSTVAL)"
+                fi
+                ;;
+              *)
+                if echo "$FSTLINE" | grep -qi 'dataSync'; then
+                  echo "::notice title=apk-check::foregroundServiceType OK (text form)"
+                else
+                  echo "::error title=apk-check::foregroundServiceType unexpected form: $FSTVAL"
+                  fail=1
+                fi
+                ;;
+            esac
+          fi
           for p in POST_NOTIFICATIONS FOREGROUND_SERVICE FOREGROUND_SERVICE_DATA_SYNC WAKE_LOCK; do
             grep -q "$p" apk_manifest.txt || { echo "::error title=apk-check::permission missing: $p"; fail=1; }
           done
