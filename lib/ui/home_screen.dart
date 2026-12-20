@@ -110,7 +110,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     FocusScope.of(context).unfocus();
     await state.run(_queryCtrl.text, _cityCtrl.text, grid: _grid);
     if (!mounted) return;
-    if (state.status.contains('وصلت الحد')) {
+    if (state.consumeLimitReached()) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(state.status)),
       );
@@ -174,6 +174,32 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     if (!ok || !mounted) return;
     await Navigator.of(context)
         .push(MaterialPageRoute(builder: (_) => ResultsScreen(jobId: job.id)));
+  }
+
+  /// فتح مهمة بلا نتائج: يحمّل سجلها ويعرضه (بند 2.2).
+  Future<void> _showJobLog(ScraperState state, JobMeta job) async {
+    final ok = await state.openJob(job.id);
+    if (!ok || !mounted) return;
+    final lines = state.activityLog
+        .map((e) =>
+            '${e.time.hour.toString().padLeft(2, '0')}:${e.time.minute.toString().padLeft(2, '0')} ${e.message}')
+        .join('\n');
+    if (!mounted) return;
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('سجل المهمة'),
+        content: SingleChildScrollView(
+          child: SelectableText(lines.isEmpty ? 'السجل فارغ' : lines),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('إغلاق'),
+          ),
+        ],
+      ),
+    );
   }
 
   Future<void> _exportJob(ScraperState state, JobMeta job) async {
@@ -282,24 +308,30 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               style: const TextStyle(fontWeight: FontWeight.bold),
             ),
             const SizedBox(height: 4),
-            Text('نتائج ' +
-                job.totalLeads.toString() +
-                ' — هاتف ' +
-                job.withPhone.toString() +
-                ' — إيميل ' +
-                job.withEmail.toString() +
-                ' — ' +
-                _relTime(job.updatedAt)),
+            Text(job.totalLeads == 0
+                ? 'بدون نتائج — ' +
+                    (job.cancelled ? 'ملغاة' : 'انتهت بدون نتائج')
+                : 'نتائج ' +
+                    job.totalLeads.toString() +
+                    ' — هاتف ' +
+                    job.withPhone.toString() +
+                    ' — إيميل ' +
+                    job.withEmail.toString() +
+                    ' — ' +
+                    _relTime(job.updatedAt)),
             const SizedBox(height: 8),
             Wrap(spacing: 8, runSpacing: 4, children: [
               FilledButton(
-                onPressed: () => _openResults(state, job),
-                child: const Text('فتح النتائج'),
+                onPressed: job.totalLeads == 0
+                    ? () => _showJobLog(state, job)
+                    : () => _openResults(state, job),
+                child: Text(job.totalLeads == 0 ? 'فتح' : 'فتح النتائج'),
               ),
-              TextButton(
-                onPressed: () => _exportJob(state, job),
-                child: const Text('تصدير CSV'),
-              ),
+              if (job.totalLeads > 0)
+                TextButton(
+                  onPressed: () => _exportJob(state, job),
+                  child: const Text('تصدير CSV'),
+                ),
               TextButton(
                 onPressed: () => _confirmDelete(state, job),
                 child: const Text('حذف', style: TextStyle(color: Colors.red)),
@@ -535,7 +567,8 @@ class _LiveLogCardState extends State<_LiveLogCard>
   static String _two(int n) => n.toString().padLeft(2, '0');
 
   static String _hms(Duration d) {
-    final h = d.inHours, m = d.inMinutes % 60, s = d.inSeconds % 60;
+    final d2 = d.isNegative ? Duration.zero : d;
+    final h = d2.inHours, m = d2.inMinutes % 60, s = d2.inSeconds % 60;
     return h > 0 ? '$h:${_two(m)}:${_two(s)}' : '${_two(m)}:${_two(s)}';
   }
 

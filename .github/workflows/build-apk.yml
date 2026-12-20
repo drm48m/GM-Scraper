@@ -143,7 +143,7 @@ jobs:
           body: |
             GM Scraper v${{ steps.ver.outputs.v }}
 
-            - Mobile fingerprint by default (the phone's real User-Agent). There is no automatic switch to a desktop fingerprint: if the result list does not show, the app waits, retries once on the same session, then stops with a diagnostics report.
+            - Google Maps is opened with a desktop layout and a Windows Chrome User-Agent; external business websites are opened with the device's own User-Agent.
             - The reader understands Arabic pages: Arabic digits are normalised and Arabic labels are stripped.
             - A place whose "website" is a Facebook / Instagram / ... page goes to the social columns instead of being scanned.
             - Website scanning follows redirects by hand and blocks private / LAN targets, including what a host name resolves to.

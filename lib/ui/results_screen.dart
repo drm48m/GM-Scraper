@@ -196,16 +196,33 @@ class _LeadCard extends StatelessWidget {
     }
   }
 
+  /// فتح رابط قادم من بيانات غير موثوقة — لا استثناء من Uri.parse (بند 5.3).
+  void _openSafe(String url) {
+    final u = Uri.tryParse(url);
+    if (u == null) {
+      onMessage('رابط غير صالح');
+      return;
+    }
+    _open(u);
+  }
+
   String _cleanPhone() => lead.phone.replaceAll(RegExp(r'[^\d+]'), '');
 
   String? _whatsappDigits() {
     final p = _cleanPhone();
-    if (p.startsWith('+')) return p.substring(1);
-    if (p.startsWith('00')) return p.substring(2);
-    // رقم محلي (059...): حوّله لصيغة دولية بمفتاح الدولة من الإعدادات.
-    final cc = countryDial.replaceAll(RegExp(r'[^0-9]'), '');
-    if (cc.isNotEmpty && p.startsWith('0')) return cc + p.substring(1);
-    return null;
+    String? digits;
+    if (p.startsWith('+')) {
+      digits = p.substring(1);
+    } else if (p.startsWith('00')) {
+      digits = p.substring(2);
+    } else {
+      // رقم محلي (059...): حوّله لصيغة دولية بمفتاح الدولة من الإعدادات.
+      final cc = countryDial.replaceAll(RegExp(r'[^0-9]'), '');
+      if (cc.isNotEmpty && p.startsWith('0')) digits = cc + p.substring(1);
+    }
+    // رقم ناقص (أقصر من 7 أرقام) لا يفتح زر واتساب (بند 7.2).
+    if (digits == null || digits.length < 7) return null;
+    return digits;
   }
 
   String _siteUrl() {
@@ -258,13 +275,13 @@ class _LeadCard extends StatelessWidget {
                 IconButton(
                   tooltip: 'اتصال',
                   icon: const Icon(Icons.call),
-                  onPressed: () => _open(Uri.parse('tel:${_cleanPhone()}')),
+                  onPressed: () => _openSafe('tel:${_cleanPhone()}'),
                 ),
               if (wa != null)
                 IconButton(
                   tooltip: 'واتساب',
                   icon: const Icon(Icons.chat),
-                  onPressed: () => _open(Uri.parse('https://wa.me/$wa')),
+                  onPressed: () => _openSafe('https://wa.me/$wa'),
                 ),
               if (lead.phone.isNotEmpty)
                 IconButton(
@@ -276,7 +293,7 @@ class _LeadCard extends StatelessWidget {
                 IconButton(
                   tooltip: 'إرسال إيميل',
                   icon: const Icon(Icons.email),
-                  onPressed: () => _open(Uri.parse('mailto:$firstEmail')),
+                  onPressed: () => _openSafe('mailto:$firstEmail'),
                 ),
                 IconButton(
                   tooltip: 'نسخ الإيميلات',
@@ -288,13 +305,13 @@ class _LeadCard extends StatelessWidget {
                 IconButton(
                   tooltip: 'فتح الموقع',
                   icon: const Icon(Icons.language),
-                  onPressed: () => _open(Uri.parse(_siteUrl())),
+                  onPressed: () => _openSafe(_siteUrl()),
                 ),
               if (lead.mapsUrl.isNotEmpty)
                 IconButton(
                   tooltip: 'فتح في الخرائط',
                   icon: const Icon(Icons.map),
-                  onPressed: () => _open(Uri.parse(lead.mapsUrl)),
+                  onPressed: () => _openSafe(lead.mapsUrl),
                 ),
             ]),
           ],

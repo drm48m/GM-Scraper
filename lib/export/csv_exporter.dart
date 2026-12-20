@@ -83,9 +83,72 @@ class CsvExporter {
   static String _phoneCell(String v, bool phoneMark) {
     final p = v.replaceAll('"', '').trim();
     if (p.isEmpty) return '""';
+    // هاتف حقيقي يبقى كما هو (بلا فاصلة عليا حتى لو بدأ بـ+)؛ أي قيمة
+    // أخرى (قد تكون معادلة) تمر على _safe قبل الاقتباس (بند 5.1).
+    final looksLikePhone = RegExp(r'^\+?[0-9][0-9 ()\-]{5,}
+
+  /// Writes the CSV to the app cache only, for the share sheet. `save()` can
+  /// return a `content://` URI (MediaStore) which the share sheet cannot open
+  /// as a file, and sharing should not drop another copy into Downloads.
+  static Future<String> saveForShare(List<Lead> leads,
+      {bool phoneMark = true, String label = ''}) async {
+    final csv = '\uFEFF${build(leads, phoneMark: phoneMark)}';
+    final dir = await getTemporaryDirectory();
+    final f = File(
+        '${dir.path}/' + _name(label));
+    await f.writeAsString(csv, flush: true);
+    return f.path;
+  }
+
+  /// Saves the CSV and returns the location (a `content://` URI on Android
+  /// 10+, a file path on older devices).
+  static Future<String> save(List<Lead> leads,
+      {bool phoneMark = true, String label = ''}) async {
+    final csv = '\uFEFF${build(leads, phoneMark: phoneMark)}';
+    final name = _name(label);
+
+    // أندرويد 9 وما قبله: الكتابة المباشرة تحتاج إذن التخزين.
+    try {
+      await Permission.storage.request();
+    } catch (_) {}
+
+    if (Platform.isAndroid) {
+      try {
+        final uri = await _channel.invokeMethod<String>(
+          'saveCsv',
+          {'name': name, 'content': csv},
+        );
+        if (uri != null && uri.isNotEmpty) return uri;
+      } catch (_) {
+        // Fall through to the legacy path below.
+      }
+      // Android 9 and older: plain write, WRITE_EXTERNAL_STORAGE covers it.
+      for (final dir in const [
+        '/storage/emulated/0/Download/GM-Scraper',
+        '/storage/emulated/0/Download',
+      ]) {
+        try {
+          final d = Directory(dir);
+          if (!await d.exists()) await d.create(recursive: true);
+          final f = File('${d.path}/$name');
+          await f.writeAsString(csv, flush: true);
+          return f.path;
+        } catch (_) {}
+      }
+    }
+
+    // Last resort: the app's own folder (shareable, not browsable).
+    final docs = await getApplicationDocumentsDirectory();
+    final f = File('${docs.path}/$name');
+    await f.writeAsString(csv, flush: true);
+    return f.path;
+  }
+}
+).hasMatch(p);
+    final safe = looksLikePhone ? p : _safe(p);
     // The mark (U+200F) makes Excel/Sheets treat the value as text, so the
     // leading "+" / "0" survive. It is invisible but part of the value.
-    return _quote(phoneMark ? '\u200F$p' : p);
+    return _quote(phoneMark ? '\u200F$safe' : safe);
   }
 
   /// Writes the CSV to the app cache only, for the share sheet. `save()` can

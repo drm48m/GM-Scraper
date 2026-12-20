@@ -88,6 +88,12 @@ class SiteScanner {
       return;
     }
     final emails = <String, bool>{};
+    // إيميلات معروفة مسبقاً لا تُمسح عند إعادة الفحص (بند 5.2) — نفس
+    // منطق collectFromHtml.
+    for (final e in lead.emails.split(';')) {
+      final t = e.trim().toLowerCase();
+      if (t.isNotEmpty) emails[t] = false;
+    }
 
     String? working;
     String homepage = '';

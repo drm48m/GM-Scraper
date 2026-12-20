@@ -136,6 +136,9 @@ class ScrapeSettings {
       csvPhoneMark = p.getBool('csvPhoneMark') ?? csvPhoneMark;
       phoneCountryCode = p.getString('phoneCountryCode') ?? phoneCountryCode;
       if (delayMaxMs < delayMinMs) delayMaxMs = delayMinMs;
+      // تحصين بيانات (بند 5.4): قيم محفوظة فاسدة لا تعطّل الإعدادات.
+      maxSites = max(1, maxSites);
+      if (!const ['', 'ar', 'en'].contains(language)) language = '';
       if (gridOrder != 'random') gridOrder = 'snake';
       if (!const ['once', 'twice', 'skip', 'stop'].contains(noFeedAction)) {
         noFeedAction = 'once';
@@ -188,6 +191,16 @@ class ScraperState extends ChangeNotifier {
   final List<JobMeta> jobs = [];
   String activeJobId = '';
 
+  /// مجلد مؤقت للاختبارات بدل getApplicationDocumentsDirectory (بند 4).
+  @visibleForTesting
+  Directory? debugDocsDir;
+
+  Future<Directory> _docsDir() async {
+    final d = debugDocsDir;
+    if (d != null) return d;
+    return getApplicationDocumentsDirectory();
+  }
+
   final Random _rng = Random();
   List<int> _detailTimes = [];
   int _googlePages = 0;
@@ -216,6 +229,9 @@ class ScraperState extends ChangeNotifier {
   String _lastPushText = '';
   DateTime _lastPushAt = DateTime.fromMillisecondsSinceEpoch(0);
 
+  /// دفع مؤجَّل واحد للإشعار عند تجاوز حد ثانيتين (بند 3.1).
+  Timer? _pushTimer;
+
   /// Consecutive search areas that showed no result list even after a retry.
   int _noFeedStrikes = 0;
 
@@ -233,6 +249,11 @@ class ScraperState extends ChangeNotifier {
     await _loadJobs();
     await _checkAbnormalExit();
     await loadJob();
+    // تحذيرات ملفات المهام التالفة تُسجَّل بعد تحميل السجل حتى لا تُمسح (بند 1.7).
+    for (final w in _jobFileWarnings) {
+      _log(w, phase: 'system', level: 'warn');
+    }
+    _jobFileWarnings.clear();
     // علامة الإغلاق غير الطبيعي (بند 11).
     if (lastAbnormalExit != 'none') {
       _log('⚠️ التطبيق أُغلق بشكل غير طبيعي أثناء ' +
@@ -280,20 +301,46 @@ class ScraperState extends ChangeNotifier {
     notifyListeners();
   }
 
-  String _pushTitle() {
+  /// عنوان الإشعار — ثابتة قابلة للاختبار (بند 3.3). حالة الإلغاء تظهر
+  /// "أُلغيت" لا "اكتملت ✅" (بند 3.2).
+  @visibleForTesting
+  static String pushTitleFor({
+    required bool running,
+    required bool cancelled,
+    required bool halted,
+    String? lastError,
+    double progress = 0,
+  }) {
     if (!running) {
-      if (lastError != null || _halted) return 'GM Scraper — متوقفة';
+      if (cancelled) return 'GM Scraper — أُلغيت';
+      if (lastError != null || halted) return 'GM Scraper — متوقفة';
       return 'GM Scraper — اكتملت ✅';
     }
     return 'GM Scraper — ' + (progress * 100).round().toString() + '%';
   }
 
-  /// نص الإشعار — [extra] جزء اختياري للوقت المتبقي (بند 6 بمرحلة C2).
-  String _pushBody({String extra = ''}) {
+  /// نص الإشعار — ثابتة قابلة للاختبار (بند 3.3).
+  @visibleForTesting
+  static String pushBodyFor({
+    required bool running,
+    required bool cancelled,
+    required bool halted,
+    String? lastError,
+    String status = '',
+    int leadsCount = 0,
+    int withEmail = 0,
+    String extra = '',
+  }) {
     final suffix = extra.isEmpty ? '' : ' · ' + extra;
     if (!running) {
-      if (lastError != null || _halted) return (lastError ?? status) + suffix;
-      return leads.length.toString() +
+      if (cancelled) {
+        return 'تم إلغاء المهمة · ' +
+            leadsCount.toString() +
+            ' نتيجة محفوظة' +
+            suffix;
+      }
+      if (lastError != null || halted) return (lastError ?? status) + suffix;
+      return leadsCount.toString() +
           ' نتيجة · ' +
           withEmail.toString() +
           ' إيميل' +
@@ -301,6 +348,24 @@ class ScraperState extends ChangeNotifier {
     }
     return status + ' · ' + withEmail.toString() + ' إيميل' + suffix;
   }
+
+  String _pushTitle() => pushTitleFor(
+      running: running,
+      cancelled: cancelled,
+      halted: _halted,
+      lastError: lastError,
+      progress: progress);
+
+  /// نص الإشعار — [extra] جزء اختياري للوقت المتبقي (بند 6 بمرحلة C2).
+  String _pushBody({String extra = ''}) => pushBodyFor(
+      running: running,
+      cancelled: cancelled,
+      halted: _halted,
+      lastError: lastError,
+      status: status,
+      leadsCount: leads.length,
+      withEmail: withEmail,
+      extra: extra);
 
   /// إشعار الخدمة الأمامية (بند 10): العنوان نسبة والنص حالة + عدّاد إيميلات.
   /// التحديث فقط عند التغيّر وبحد أقصى كل ثانيتين — الحالة النهائية دائماً.
@@ -311,8 +376,21 @@ class ScraperState extends ChangeNotifier {
     final now = DateTime.now();
     if (!isFinal) {
       if (title == _lastPushTitle && text == _lastPushText) return;
-      if (now.difference(_lastPushAt).inSeconds < 2) return;
+      final since = now.difference(_lastPushAt);
+      if (since.inMilliseconds < 2000) {
+        // لا يُفقد التحديث: مؤقت واحد يدفع القيمة الأحدث بعد انتهاء
+        // الثانيتين (بند 3.1) — الحالة النهائية تُلغيه وتُدفع فوراً.
+        _pushTimer?.cancel();
+        _pushTimer = Timer(Duration(milliseconds: 2000 - since.inMilliseconds),
+            () {
+          _pushTimer = null;
+          _pushNotification();
+        });
+        return;
+      }
     }
+    _pushTimer?.cancel();
+    _pushTimer = null;
     _lastPushTitle = title;
     _lastPushText = text;
     _lastPushAt = now;
@@ -412,7 +490,7 @@ class ScraperState extends ChangeNotifier {
     final c = stripInvisible(city);
     // سلامة: مهمة غير مكتملة بنفس البحث والمدينة تُكمَّل — لا بطاقة مكررة.
     var isResume = !(startPhase == 'search' && startIndex == 0);
-    final existing = _findIncompleteJob(q, c);
+    final existing = findIncompleteJob(q, c);
     if (!isResume && existing != null) {
       await openJob(existing.id);
       startPhase = jobPhase;
@@ -420,10 +498,11 @@ class ScraperState extends ChangeNotifier {
       isResume = true;
     }
     if (!isResume) {
-      final created = await _createJob(q, c, grid);
+      final created = await createJob(q, c, grid);
       if (!created) {
         status =
-            'المهام المحفوظة وصلت الحد ($kMaxSavedJobs) — احذف مهمة قديمة أولاً';
+            'المهام المحفوظة وصلت الحد ($kMaxSavedJobs) — احذف مهمة من قائمة النتائج المحفوظة أو من البطاقات';
+        limitReached = true;
         _notify();
         return;
       }
@@ -801,11 +880,13 @@ class ScraperState extends ChangeNotifier {
       _haltedByGoogle = true;
         break;
       }
-      if (page.status == 'load-error' ||
-          page.status == 'timeout' ||
-          page.status == 'nav-error' ||
-          page.status == 'page-error' ||
-          page.status == 'init-error') {
+      // إلغاء المستخدم ليس خطأ — لا نُظهر "تعذر تحميل الصفحة" (بند 6.2).
+      if (!cancelled &&
+          (page.status == 'load-error' ||
+              page.status == 'timeout' ||
+              page.status == 'nav-error' ||
+              page.status == 'page-error' ||
+              page.status == 'init-error')) {
         lastError = _pageStatusMessage(page.status) +
             (browser.lastErrorDetail.isEmpty
                 ? ''
@@ -947,6 +1028,9 @@ class ScraperState extends ChangeNotifier {
       while (!cancelled && attempts < 3) {
         attempts++;
         d = await browser.placeDetails(l.mapsUrl);
+        // كل صفحة تفاصيل حُمّلت تُحسب بالحصة حتى لو تعذّر قراءتها —
+        // كانت طلباً فعلياً لجوجل، وهذا ما تحميه الحصة (بند 6.3).
+        _recordDetail();
         if (d.blocked) {
           if (!await _handleBlock(browser)) {
             _halted = true;
@@ -966,10 +1050,6 @@ class ScraperState extends ChangeNotifier {
       }
       if (_halted || cancelled || d == null) break;
 
-      _recordDetail();
-      // Every details page the browser loaded counts against the hourly
-      // quota, even when the page could not be read: it was still a request
-      // to Google, which is what the quota protects against.
       if (!d.ok && settings.debugMode && _probesLeft > 0) {
         _probesLeft--;
         _debug('probe(details): ${await browser.probe()}\n');
@@ -1002,7 +1082,7 @@ class ScraperState extends ChangeNotifier {
   }
 
   void _applyDetails(Lead l, PlaceDetails d) {
-    final phone = _cleanPhone(d.phone);
+    final phone = cleanPhone(d.phone);
     if (phone.isNotEmpty) l.phone = phone;
     if (d.web.isNotEmpty && !_applySocialWebsite(l, d.web)) {
       final web = _cleanWeb(d.web);
@@ -1224,8 +1304,8 @@ class ScraperState extends ChangeNotifier {
         waitEndsAt = null;
         return true;
       }
-      // Update the label once per second: 500ms tick with a 30-minute wait
-      // used to rebuild the UI 3600 times.
+      // The label updates every 30 seconds: updating every second with a
+      // 30-minute wait used to rebuild the UI 3600 times.
       if (label != null && (lastSec < 0 || (lastSec - left.inSeconds) >= 30)) {
         lastSec = left.inSeconds;
         status = '$label ${_fmt(left)}';
@@ -1357,7 +1437,7 @@ class ScraperState extends ChangeNotifier {
   // ---------------------------------------------------------- job control ----
 
   Future<Directory> _jobsDir() async {
-    final dir = await getApplicationDocumentsDirectory();
+    final dir = await _docsDir();
     final jobsDir = Directory('${dir.path}/jobs');
     if (!await jobsDir.exists()) await jobsDir.create(recursive: true);
     return jobsDir;
@@ -1386,14 +1466,15 @@ class ScraperState extends ChangeNotifier {
   List<JobMeta> get incompleteJobs =>
       sortedJobs.where((j) => j.phase != 'done').toList();
 
-  /// "النتائج المحفوظة": المهام المنتهية بنتائجها (تشمل الملغاة بـX).
-  List<JobMeta> get savedResultsJobs => sortedJobs
-      .where((j) => j.phase == 'done' && j.totalLeads > 0)
-      .toList();
+  /// "النتائج المحفوظة": كل المهام المنتهية — حتى بلا نتائج (تظهر بـ"بدون
+  /// نتائج" ويمكن حذفها، فلا تستهلك الحد بلا مرئية) (بند 2.1).
+  List<JobMeta> get savedResultsJobs =>
+      sortedJobs.where((j) => j.phase == 'done').toList();
 
   /// قاعدة السلامة: مهمة غير مكتملة بنفس البحث والمدينة تُكمَّل —
-  /// لا تُنشأ بطاقة مكررة أبداً.
-  JobMeta? _findIncompleteJob(String query, String city) {
+  /// لا تُنشأ بطاقة مكررة أبداً. عامة للاختبار (بند 4.4).
+  @visibleForTesting
+  JobMeta? findIncompleteJob(String query, String city) {
     for (final j in jobs) {
       if (j.phase != 'done' && j.query == query && j.city == city) return j;
     }
@@ -1401,7 +1482,9 @@ class ScraperState extends ChangeNotifier {
   }
 
   /// مهمة جديدة تُنشأ وتضاف للقائمة. false = بلغنا الحد الأقصى.
-  Future<bool> _createJob(String query, String city, int grid) async {
+  /// عامة للاختبار (بند 2.5).
+  @visibleForTesting
+  Future<bool> createJob(String query, String city, int grid) async {
     if (jobs.length >= kMaxSavedJobs) return false;
     final id = 'job_' + DateTime.now().millisecondsSinceEpoch.toString();
     activeJobId = id;
@@ -1434,6 +1517,8 @@ class ScraperState extends ChangeNotifier {
   /// حذف مهمة وملف سجلها — يدوياً فقط (لا حذف تلقائي أبداً).
   Future<void> deleteJob(String id) async {
     if (running && id == activeJobId) return;
+    // اصرف الكتابات المعلّقة أولاً حتى لا تصل كتابة بعد الحذف (بند 1.6).
+    await _saveChain;
     try {
       final dir = await _jobsDir();
       for (final name in ['$id.json', '$id.json.tmp', '$id.log.json', '$id.log.json.tmp']) {
@@ -1469,11 +1554,20 @@ class ScraperState extends ChangeNotifier {
 
   bool get canResume => jobPhase != 'done' && jobQuery.isNotEmpty && !running;
 
+  /// وصلنا حد المهام المحفوظة — تقرأه الواجهة ثم تصفّره (بند 6.5).
+  bool limitReached = false;
+
+  bool consumeLimitReached() {
+    final v = limitReached;
+    limitReached = false;
+    return v;
+  }
+
   /// ترحيل: ملف job_state.json القديم يصير مهمة أولى ثم يُحذف القديم.
   /// المهمة المنقولة تبدأ بسجل فارغ (لا سجل قديم لنرحّله).
   Future<void> _migrateLegacyJob() async {
     try {
-      final dir = await getApplicationDocumentsDirectory();
+      final dir = await _docsDir();
       final legacy = File('${dir.path}/job_state.json');
       if (!await legacy.exists()) return;
       final data =
@@ -1504,6 +1598,13 @@ class ScraperState extends ChangeNotifier {
         try {
           final data =
               jsonDecode(await f.readAsString()) as Map<String, dynamic>;
+          // اسم الملف هو المعرّف الصحيح (بند 1.7): إن اختلف الحقل الداخلي
+          // فالملف تالف (بقايا سباق قديم) — يُتجاهل بسطر تحذير ولا يُحذف.
+          final innerId = (data['id'] ?? '').toString();
+          if (innerId.isNotEmpty && innerId != id) {
+            _jobFileWarnings.add('⚠️ ملف مهمة تالف تم تجاهله: $name');
+            continue;
+          }
           final leadsList = ((data['leads'] ?? []) as List);
           var wp = 0, we = 0;
           for (final item in leadsList) {
@@ -1513,7 +1614,7 @@ class ScraperState extends ChangeNotifier {
           }
           jobs.add(JobMeta.fromJson({
             ...data,
-            'id': (data['id'] ?? id).toString().isEmpty ? id : data['id'] ?? id,
+            'id': id,
             'totalLeads': leadsList.length,
             'withPhone': wp,
             'withEmail': we,
@@ -1587,6 +1688,18 @@ class ScraperState extends ChangeNotifier {
     _notify();
   }
 
+  /// كتابة ملف مهمة بشكل ذرّي: ملف مؤقت ثم rename (بند 1.8 — قابلة للاختبار).
+  @visibleForTesting
+  static Future<void> writeJobFile(
+      Directory dir, String id, String snapshot) async {
+    final file = File('${dir.path}/$id.json');
+    // Write to a temp file then rename: a kill mid-write cannot corrupt
+    // the saved job.
+    final tmp = File('${file.path}.tmp');
+    await tmp.writeAsString(snapshot, flush: true);
+    await tmp.rename(file.path);
+  }
+
   /// يحفظ حالة المهمة (النسخة تُبنى فوراً والكتابة تتسلسل لتفادي التداخل).
   /// كل مهمة بملف خاص: jobs/<id>.json (بند 4).
   Future<void> _saveJob(String phase, int index) {
@@ -1605,8 +1718,11 @@ class ScraperState extends ChangeNotifier {
       meta.cachedCount = cachedCount;
       meta.updatedAt = now;
     }
+    // التقاط المعرّف قبل أي await — الكتابة للمعرّف الملتقَط لا لحقل
+    // activeJobId الذي قد يتغير بين البناء والكتابة (بند 1.1).
+    final jobId = activeJobId;
     final snapshot = jsonEncode({
-      'id': activeJobId,
+      'id': jobId,
       'query': jobQuery,
       'city': jobCity,
       'grid': jobGrid,
@@ -1620,15 +1736,11 @@ class ScraperState extends ChangeNotifier {
       'leads': leads.map((l) => l.toJson()).toList(),
     });
     _saveChain = _saveChain.then((_) async {
+      // منع إحياء مهمة محذوفة: اكتب فقط إن كان المعرّف ما زال بالقائمة (بند 1.5).
+      if (jobId.isEmpty || !jobs.any((j) => j.id == jobId)) return;
       try {
         final dir = await _jobsDir();
-        if (activeJobId.isEmpty) return;
-        final file = File('${dir.path}/$activeJobId.json');
-        // Write to a temp file then rename: a kill mid-write cannot corrupt
-        // the saved job.
-        final tmp = File('${file.path}.tmp');
-        await tmp.writeAsString(snapshot, flush: true);
-        await tmp.rename(file.path);
+        await writeJobFile(dir, jobId, snapshot);
       } catch (_) {}
       // علامة الجريان + المرحلة للإغلاق غير الطبيعي (بند 11).
       try {
@@ -1657,16 +1769,19 @@ class ScraperState extends ChangeNotifier {
 
   Future<void> loadJob() async {
     try {
-      if (activeJobId.isEmpty) {
+      final id = activeJobId; // التقاط قبل أي await (بند 1.3)
+      if (id.isEmpty) {
         leads.clear();
         activityLog.clear();
         return;
       }
       final dir = await _jobsDir();
-      final file = File('${dir.path}/$activeJobId.json');
+      final file = File('${dir.path}/$id.json');
       if (await file.exists()) {
         final data =
             jsonDecode(await file.readAsString()) as Map<String, dynamic>;
+        // إن تغيّرت المهمة أثناء القراءة لا تُطبَّق النتيجة على الحالة (بند 1.3).
+        if (id != activeJobId) return;
         jobQuery = (data['query'] ?? '').toString();
         jobCity = (data['city'] ?? '').toString();
         jobGrid = (data['grid'] is int) ? data['grid'] as int : 1;
@@ -1690,14 +1805,17 @@ class ScraperState extends ChangeNotifier {
 
   /// سجل النشاط المحفوظ لكل مهمة (بند 4): jobs/<id>.log.json.
   Future<void> _loadJobLog() async {
+    final id = activeJobId; // التقاط قبل أي await (بند 1.3)
     activityLog.clear();
     _logDirty = false;
     try {
-      if (activeJobId.isEmpty) return;
+      if (id.isEmpty) return;
       final dir = await _jobsDir();
-      final f = File('${dir.path}/$activeJobId.log.json');
+      final f = File('${dir.path}/$id.log.json');
       if (!await f.exists()) return;
       final list = jsonDecode(await f.readAsString()) as List<dynamic>;
+      // إن تغيّرت المهمة أثناء القراءة لا تُطبَّق الأسطر على الحالة (بند 1.3).
+      if (id != activeJobId) return;
       for (final item in list) {
         activityLog
             .add(LogEntry.fromJson(Map<String, dynamic>.from(item as Map)));
@@ -1724,11 +1842,13 @@ class ScraperState extends ChangeNotifier {
           DateTime.now().difference(_lastLogWriteAt).inSeconds < 5) {
         return;
       }
-      if (activeJobId.isEmpty) return;
+      // التقاط المعرّف قبل أي await + منع إعادة إنشاء سجل مهمة محذوفة (بند 1.2).
+      final id = activeJobId;
+      if (id.isEmpty || !jobs.any((j) => j.id == id)) return;
       _logDirty = false;
       _lastLogWriteAt = DateTime.now();
       final dir = await _jobsDir();
-      final f = File('${dir.path}/$activeJobId.log.json');
+      final f = File('${dir.path}/$id.log.json');
       final tmp = File('${f.path}.tmp');
       await tmp.writeAsString(
           jsonEncode(activityLog.map((e) => e.toJson()).toList()),
@@ -1741,6 +1861,10 @@ class ScraperState extends ChangeNotifier {
   /// large, and a 500-place job would otherwise grow it without limit.
   /// سجل حي للأحداث يظهر بالشاشة الرئيسية أثناء التشغيل.
   final List<LogEntry> activityLog = [];
+
+  /// تحذيرات ملفات المهام التالفة أثناء _loadJobs — تُسجَّل بعد تحميل السجل
+  /// حتى لا تُمسح بتحميل سجل المهمة النشطة (بند 1.7).
+  final List<String> _jobFileWarnings = [];
 
   /// حالة الانتظار الحالية للعرض بالواجهة (سطر "الآن" + عدّاد).
   String waitLabel = '';
@@ -1829,7 +1953,8 @@ class ScraperState extends ChangeNotifier {
     }
     _logDirty = true;
     _flushLog();
-    notifyListeners();
+    // تخميد التحديثات بالخلفية عبر _notify — لا إعادة بناء بكل سطر (بند 6.1).
+    _notify();
   }
 
   /// صفحة فيها روابط = صفحة ناجحة مهما كان شكل الخريطة.
@@ -1853,12 +1978,6 @@ class ScraperState extends ChangeNotifier {
   double _ratingNum(Lead l) =>
       double.tryParse(l.rating.replaceAll(',', '.')) ?? 0;
 
-  /// Strips icons, emoji and the "Phone:" label Google puts in aria-labels.
-  ///
-  /// Google's aria-label for a phone is often `📞 +970 59 ...`. The private-use
-  /// block covers its icon font, and the symbol/pictograph blocks cover real
-  /// emoji, so both are removed before the number is kept.
-  ///
   /// Text shown to the user for each page status.
   String _pageStatusMessage(String st) {
     switch (st) {
@@ -1876,7 +1995,12 @@ class ScraperState extends ChangeNotifier {
     }
   }
 
-  String _cleanPhone(String s) {
+  /// Strips icons, emoji and the "Phone:" label Google puts in aria-labels.
+  ///
+  /// Google's aria-label for a phone is often `📞 +970 59 ...`. The private-use
+  /// block covers its icon font, and the symbol/pictograph blocks cover real
+  /// emoji, so both are removed before the number is kept.
+  String cleanPhone(String s) {
     // Google's aria-label is "Phone: +966 ..." in English, but in Arabic it
     // is "الهاتف: +966 ..." / "هاتف: ..." / "رقم الهاتف: ...", and the label
     // is followed by the number with no space: the ":" test in stripLabel
@@ -1888,6 +2012,52 @@ class ScraperState extends ChangeNotifier {
             '')
         .trim();
     v = stripLabel(v);
+    // امتداد الهاتف (مثل "ext 123") ليس جزءاً من الرقم (بند 6.4).
+    v = v.replaceFirst(
+        RegExp(r'\s*(?:ext|extension|تحويلة)\.?\s*\d+\s*
+
+  String _cleanWeb(String s) {
+    var v = s.trim();
+    var scheme = 'https://';
+    if (v.startsWith('https://')) {
+      v = v.substring(8);
+    } else if (v.startsWith('http://')) {
+      scheme = 'http://';
+      v = v.substring(7);
+    }
+    v = v.split('?').first.split('#').first;
+    while (v.endsWith('/')) {
+      v = v.substring(0, v.length - 1);
+    }
+    if (v.isEmpty) return '';
+    return '$scheme$v';
+  }
+
+  String _cleanAddr(String s) {
+    final v = s
+        .replaceAll(RegExp(r'[\uE000-\uF8FF]'), '')
+        .replaceFirst(RegExp(r'^\s*(?:العنوان|عنوان)\s*[:：]\s*'), '')
+        .trim();
+    return stripLabel(v);
+  }
+
+  List<Lead> filter(String q) {
+    if (q.trim().isEmpty) return leads;
+    final k = q.trim().toLowerCase();
+    return leads
+        .where((l) =>
+            l.title.toLowerCase().contains(k) ||
+            l.emails.toLowerCase().contains(k) ||
+            l.category.toLowerCase().contains(k) ||
+            l.phone.toLowerCase().contains(k) ||
+            l.website.toLowerCase().contains(k) ||
+            l.address.toLowerCase().contains(k))
+        .toList();
+  }
+}
+,
+            caseSensitive: false),
+        '');
     return v.replaceAll(RegExp(r'[^\d+ ()-]'), '').trim();
   }
 

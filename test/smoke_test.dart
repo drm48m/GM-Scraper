@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -9,11 +10,19 @@ import 'package:maps_lead_kit/models/job_meta.dart';
 import 'package:maps_lead_kit/models/lead.dart';
 import 'package:maps_lead_kit/state/place_cache.dart';
 import 'package:maps_lead_kit/state/scraper_state.dart'
-    show cityNotFound, scanStatusLabel, kMaxSavedJobs;
+    show
+        cityNotFound,
+        scanStatusLabel,
+        kMaxSavedJobs,
+        ScraperState,
+        ScrapeSettings;
 import 'package:maps_lead_kit/scraper/maps_client.dart';
 import 'package:maps_lead_kit/scraper/site_scanner.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
   test('search URL does not force gl=us', () {
     final u = MapsClient.buildSearchUrl('مطاعم', lat: 31.5, lng: 34.4);
     expect(u.contains('gl=us'), isFalse);
@@ -355,5 +364,232 @@ group('parser fixtures', () {
     expect(back.grid, 2);
     expect(back.phase, 'search');
     expect(kMaxSavedJobs, 20);
+  });
+
+  // ===================== hotfix4 — v1.6.1+33 =====================
+
+  group('بند 1: كتابة المهام', () {
+    test('writeJobFile: كتابتان متوازيتان تنتجان ملفين صحيحين', () async {
+      final dir = await Directory.systemTemp.createTemp('gm_jobs');
+      await Future.wait([
+        ScraperState.writeJobFile(dir, 'A', '{"id":"A"}'),
+        ScraperState.writeJobFile(dir, 'B', '{"id":"B"}'),
+      ]);
+      expect(await File('${dir.path}/A.json').readAsString(), '{"id":"A"}');
+      expect(await File('${dir.path}/B.json').readAsString(), '{"id":"B"}');
+      await dir.delete(recursive: true);
+    });
+
+    test('ترحيل job_state.json: مهمة واحدة ولا يبقى الملف القديم', () async {
+      SharedPreferences.setMockInitialValues({});
+      final dir = await Directory.systemTemp.createTemp('gm_docs');
+      await File('${dir.path}/job_state.json').writeAsString(jsonEncode({
+        'query': 'مطاعم',
+        'city': 'غزة',
+        'grid': 1,
+        'phase': 'search',
+        'index': 3,
+        'leads': [Lead(title: 'X', placeId: 'k', mapsUrl: 'u').toJson()],
+      }));
+      final s = ScraperState()..debugDocsDir = dir;
+      await s.init();
+      expect(s.jobs.length, 1);
+      expect(s.jobQuery, 'مطاعم');
+      expect(await File('${dir.path}/job_state.json').exists(), isFalse);
+      expect(
+          await File('${dir.path}/${s.activeJobId}.json').exists(), isTrue);
+      await dir.delete(recursive: true);
+    });
+
+    test('deleteJob تحذف الملفات ولا تعود بعد إعادة التحميل', () async {
+      SharedPreferences.setMockInitialValues({});
+      final dir = await Directory.systemTemp.createTemp('gm_docs');
+      final s = ScraperState()..debugDocsDir = dir;
+      expect(await s.createJob('مطاعم', 'غزة', 1), isTrue);
+      final id = s.activeJobId;
+      await s.deleteJob(id);
+      expect(s.jobs, isEmpty);
+      expect(await File('${dir.path}/$id.json').exists(), isFalse);
+      expect(await File('${dir.path}/$id.log.json').exists(), isFalse);
+      final s2 = ScraperState()..debugDocsDir = dir;
+      await s2.init();
+      expect(s2.jobs, isEmpty);
+      await dir.delete(recursive: true);
+    });
+
+    test('findIncompleteJob: غير مكتملة بنفس الكلمة والمدينة فقط', () {
+      final s = ScraperState();
+      s.jobs.add(JobMeta(id: 'a', query: 'q', city: 'c', phase: 'search'));
+      s.jobs.add(JobMeta(id: 'b', query: 'q', city: 'c', phase: 'done'));
+      expect(s.findIncompleteJob('q', 'c')?.id, 'a');
+      expect(s.findIncompleteJob('q', 'x'), isNull);
+      expect(s.findIncompleteJob('z', 'c'), isNull);
+    });
+
+    test('السجل المحفوظ: قراءة + قص 300 + سطر الفاصل', () async {
+      SharedPreferences.setMockInitialValues({});
+      final dir = await Directory.systemTemp.createTemp('gm_docs');
+      final old = DateTime.now().subtract(const Duration(minutes: 10));
+      final entries = [
+        for (var i = 0; i < 320; i++)
+          {
+            'time': old.toIso8601String(),
+            'phase': 'search',
+            'level': 'info',
+            'message': 'سطر $i',
+            'chips': <String>[],
+          }
+      ];
+      await File('${dir.path}/job_x.json').writeAsString(jsonEncode({
+        'id': 'job_x',
+        'query': 'q',
+        'city': 'c',
+        'grid': 1,
+        'phase': 'search',
+        'index': 1,
+        'leads': <dynamic>[],
+      }));
+      await File('${dir.path}/job_x.log.json')
+          .writeAsString(jsonEncode(entries));
+      final s = ScraperState()..debugDocsDir = dir;
+      s.activeJobId = 'job_x';
+      await s.loadJob();
+      expect(s.activityLog.length, 301); // 300 سطر + سطر الفاصل
+      expect(s.activityLog.last.message, contains('أُعيد تشغيل'));
+      await dir.delete(recursive: true);
+    });
+
+    test('حد المهام: يُرفض عند الحد ويُسمح بعد حذف واحدة', () async {
+      SharedPreferences.setMockInitialValues({});
+      final dir = await Directory.systemTemp.createTemp('gm_docs');
+      final s = ScraperState()..debugDocsDir = dir;
+      for (var i = 0; i < kMaxSavedJobs; i++) {
+        s.jobs.add(JobMeta(id: 'job_$i', query: 'q', city: 'c', phase: 'done'));
+      }
+      expect(await s.createJob('جديد', 'مدينة', 1), isFalse);
+      expect(s.jobs.length, kMaxSavedJobs);
+      await s.deleteJob('job_0');
+      expect(await s.createJob('جديد', 'مدينة', 1), isTrue);
+      expect(s.jobs.length, kMaxSavedJobs);
+      await dir.delete(recursive: true);
+    });
+  });
+
+  group('بند 2: المهام المنتهية بلا نتائج', () {
+    test('مهمة منتهية بلا نتائج تظهر بـ savedResultsJobs', () {
+      final s = ScraperState();
+      s.jobs.add(JobMeta(id: 'a', phase: 'done', totalLeads: 0, cancelled: true));
+      s.jobs.add(JobMeta(id: 'b', phase: 'done', totalLeads: 5));
+      s.jobs.add(JobMeta(id: 'c', phase: 'search'));
+      final ids = s.savedResultsJobs.map((j) => j.id).toList();
+      expect(ids, containsAll(['a', 'b']));
+      expect(ids.length, 2);
+    });
+
+    test('run الثانية أثناء الجريان تُتجاهل وopenJob لثانية ترجع false', () async {
+      SharedPreferences.setMockInitialValues({});
+      final dir = await Directory.systemTemp.createTemp('gm_docs');
+      final s = ScraperState()..debugDocsDir = dir;
+      s.running = true;
+      s.jobs.add(JobMeta(id: 'a'));
+      s.jobs.add(JobMeta(id: 'b'));
+      expect(await s.openJob('b'), isFalse);
+      final before = s.jobs.length;
+      await s.run('q', 'c');
+      expect(s.jobs.length, before);
+      s.running = false;
+      expect(await s.openJob('b'), isTrue);
+      await dir.delete(recursive: true);
+    });
+  });
+
+  group('بند 3: الإشعار الأمامي', () {
+    test('العنوان والنص لكل الحالات (جريان/اكتمال/توقف/إلغاء)', () {
+      expect(
+          ScraperState.pushTitleFor(
+              running: true, cancelled: false, halted: false, progress: 0.42),
+          'GM Scraper — 42%');
+      expect(
+          ScraperState.pushTitleFor(
+              running: false, cancelled: true, halted: false),
+          'GM Scraper — أُلغيت');
+      expect(
+          ScraperState.pushTitleFor(
+              running: false, cancelled: false, halted: true),
+          'GM Scraper — متوقفة');
+      expect(
+          ScraperState.pushTitleFor(
+              running: false, cancelled: false, halted: false, lastError: 'خطأ'),
+          'GM Scraper — متوقفة');
+      expect(
+          ScraperState.pushTitleFor(
+              running: false, cancelled: false, halted: false),
+          'GM Scraper — اكتملت ✅');
+      expect(
+          ScraperState.pushBodyFor(
+              running: false, cancelled: true, halted: false, leadsCount: 7),
+          'تم إلغاء المهمة · 7 نتيجة محفوظة');
+      expect(
+          ScraperState.pushBodyFor(
+              running: false, cancelled: false, halted: true, lastError: 'حصة'),
+          'حصة');
+      expect(
+          ScraperState.pushBodyFor(
+              running: false,
+              cancelled: false,
+              halted: false,
+              leadsCount: 5,
+              withEmail: 2),
+          '5 نتيجة · 2 إيميل');
+      expect(
+          ScraperState.pushBodyFor(
+              running: true,
+              cancelled: false,
+              halted: false,
+              status: 'فحص',
+              withEmail: 3),
+          'فحص · 3 إيميل');
+    });
+  });
+
+  group('بند 5: تحصينات بيانات', () {
+    test('csv: معادلة بالهاتف تُحيَّد ورقم سليم يبقى كما هو', () {
+      final bad = CsvExporter.build(
+          [Lead(title: 'A', phone: '=HYPERLINK("http://x","x")')],
+          phoneMark: false);
+      expect(bad.contains("'=HYPERLINK"), isTrue);
+      final good = CsvExporter.build(
+          [Lead(title: 'A', phone: '+966 50 123 4567')], phoneMark: false);
+      expect(good.contains('"+966 50 123 4567"'), isTrue);
+      expect(good.contains("'+"), isFalse);
+    });
+
+    test('scan() لا يمسح إيميلات معروفة عند غياب الجديد', () async {
+      final l = Lead(
+          title: 'A',
+          website: 'https://example.com',
+          emails: 'old1@x.com; old2@x.com');
+      await SiteScanner().scan(l);
+      expect(l.emails, contains('old1@x.com'));
+      expect(l.emails, contains('old2@x.com'));
+    }, timeout: const Timeout(Duration(seconds: 60)));
+
+    test('إعدادات: لغة فاسدة تعود فارغة وmaxSites=0 تعود 1', () async {
+      SharedPreferences.setMockInitialValues(
+          {'language': 'fr', 'maxSites': 0});
+      final s = ScrapeSettings();
+      await s.load();
+      expect(s.language, '');
+      expect(s.maxSites, 1);
+    });
+  });
+
+  group('بند 6: سلوك المهمة', () {
+    test('امتداد الهاتف يُحذف من الرقم', () {
+      final s = ScraperState();
+      expect(s.cleanPhone('Phone: +970 59 123 4567 ext 123'),
+          '+970 59 123 4567');
+      expect(s.cleanPhone('الهاتف:+966 50 123 4567'), '+966 50 123 4567');
+    });
   });
 }
