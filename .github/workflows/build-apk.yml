@@ -91,11 +91,12 @@ jobs:
         run: |
           set +e
           flutter test > test_out.txt 2>&1
+          code=$?
           cat test_out.txt
           grep -E "\[E\]|Expected:|Actual:|Which:|smoke_test.dart:" test_out.txt | head -30 | while IFS= read -r line; do
             echo "::error title=test::$line"
           done
-          if grep -q "Some tests failed\|[0-9]+ -1:" test_out.txt; then exit 1; fi
+          exit $code
 
       - name: Patch plugin ProGuard file (Gradle 9 compatibility)
         run: |

@@ -67,6 +67,17 @@ class SiteScanner {
 
   /// Scans the lead's website (home + contact/about pages).
 
+  /// إيميلات معروفة مسبقاً تُزرع قبل الجمع حتى لا تُمسح عند إعادة الفحص
+  /// (بند 3 — قابلة للاختبار بدون شبكة).
+  static Map<String, bool> seedEmails(String existing) {
+    final out = <String, bool>{};
+    for (final e in existing.split(';')) {
+      final t = e.trim().toLowerCase();
+      if (t.isNotEmpty) out[t] = false;
+    }
+    return out;
+  }
+
   Future<void> scan(Lead lead, {bool withSocials = true}) async {
     lead.scanNote = '';
     var site = lead.website.trim();
@@ -87,13 +98,9 @@ class SiteScanner {
       lead.scanNote = 'host-خاص';
       return;
     }
-    final emails = <String, bool>{};
     // إيميلات معروفة مسبقاً لا تُمسح عند إعادة الفحص (بند 5.2) — نفس
-    // منطق collectFromHtml.
-    for (final e in lead.emails.split(';')) {
-      final t = e.trim().toLowerCase();
-      if (t.isNotEmpty) emails[t] = false;
-    }
+    // منطق collectFromHtml (بند 3: seedEmails قابلة للاختبار).
+    final emails = seedEmails(lead.emails);
 
     String? working;
     String homepage = '';
@@ -172,11 +179,7 @@ class SiteScanner {
 
   /// Used for HTML coming from a rendered (JavaScript) page.
   void collectFromHtml(String html, Lead lead, {bool withSocials = true}) {
-    final emails = <String, bool>{};
-    for (final e in lead.emails.split(';')) {
-      final t = e.trim().toLowerCase();
-      if (t.isNotEmpty) emails[t] = false;
-    }
+    final emails = seedEmails(lead.emails);
     _collect(html, lead, emails, withSocials: withSocials);
     lead.emails = _pick(emails, _hostOf(lead.website));
     _setEmailMeta(lead);

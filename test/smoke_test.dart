@@ -17,7 +17,11 @@ import 'package:maps_lead_kit/state/scraper_state.dart'
         ScraperState,
         ScrapeSettings;
 import 'package:maps_lead_kit/scraper/maps_client.dart';
+import 'package:flutter/material.dart';
 import 'package:maps_lead_kit/scraper/site_scanner.dart';
+import 'package:maps_lead_kit/ui/home_screen.dart';
+import 'package:maps_lead_kit/ui/results_screen.dart';
+import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
@@ -391,26 +395,32 @@ group('parser fixtures', () {
         'index': 3,
         'leads': [Lead(title: 'X', placeId: 'k', mapsUrl: 'u').toJson()],
       }));
+      final jobsDir = Directory('${dir.path}/jobs')..createSync(recursive: true);
       final s = ScraperState()..debugDocsDir = dir;
       await s.init();
       expect(s.jobs.length, 1);
       expect(s.jobQuery, 'مطاعم');
       expect(await File('${dir.path}/job_state.json').exists(), isFalse);
       expect(
-          await File('${dir.path}/${s.activeJobId}.json').exists(), isTrue);
+          await File('${jobsDir.path}/${s.activeJobId}.json').exists(), isTrue);
       await dir.delete(recursive: true);
     });
 
     test('deleteJob تحذف الملفات ولا تعود بعد إعادة التحميل', () async {
       SharedPreferences.setMockInitialValues({});
       final dir = await Directory.systemTemp.createTemp('gm_docs');
+      final jobsDir = Directory('${dir.path}/jobs')..createSync(recursive: true);
       final s = ScraperState()..debugDocsDir = dir;
       expect(await s.createJob('مطاعم', 'غزة', 1), isTrue);
       final id = s.activeJobId;
+      // الملفان موجودان فعلاً بالمسار الصحيح قبل الحذف (بند 1).
+      expect(await File('${jobsDir.path}/$id.json').exists(), isTrue);
+      await File('${jobsDir.path}/$id.log.json').writeAsString('[]');
+      expect(await File('${jobsDir.path}/$id.log.json').exists(), isTrue);
       await s.deleteJob(id);
       expect(s.jobs, isEmpty);
-      expect(await File('${dir.path}/$id.json').exists(), isFalse);
-      expect(await File('${dir.path}/$id.log.json').exists(), isFalse);
+      expect(await File('${jobsDir.path}/$id.json').exists(), isFalse);
+      expect(await File('${jobsDir.path}/$id.log.json').exists(), isFalse);
       final s2 = ScraperState()..debugDocsDir = dir;
       await s2.init();
       expect(s2.jobs, isEmpty);
@@ -440,7 +450,8 @@ group('parser fixtures', () {
             'chips': <String>[],
           }
       ];
-      await File('${dir.path}/job_x.json').writeAsString(jsonEncode({
+      final jobsDir = Directory('${dir.path}/jobs')..createSync(recursive: true);
+      await File('${jobsDir.path}/job_x.json').writeAsString(jsonEncode({
         'id': 'job_x',
         'query': 'q',
         'city': 'c',
@@ -449,7 +460,7 @@ group('parser fixtures', () {
         'index': 1,
         'leads': <dynamic>[],
       }));
-      await File('${dir.path}/job_x.log.json')
+      await File('${jobsDir.path}/job_x.log.json')
           .writeAsString(jsonEncode(entries));
       final s = ScraperState()..debugDocsDir = dir;
       s.activeJobId = 'job_x';
@@ -564,15 +575,12 @@ group('parser fixtures', () {
       expect(good.contains("'+"), isFalse);
     });
 
-    test('scan() لا يمسح إيميلات معروفة عند غياب الجديد', () async {
-      final l = Lead(
-          title: 'A',
-          website: 'https://example.com',
-          emails: 'old1@x.com; old2@x.com');
-      await SiteScanner().scan(l);
-      expect(l.emails, contains('old1@x.com'));
-      expect(l.emails, contains('old2@x.com'));
-    }, timeout: const Timeout(Duration(seconds: 60)));
+    test('seedEmails: زرع الإيميلات المعروفة بدون إنترنت (بند 3)', () {
+      final m = SiteScanner.seedEmails('A@x.com; ;b@y.com');
+      expect(m.keys.toList()..sort(), ['a@x.com', 'b@y.com']);
+      expect(m['a@x.com'], isFalse);
+      expect(SiteScanner.seedEmails('').isEmpty, isTrue);
+    });
 
     test('إعدادات: لغة فاسدة تعود فارغة وmaxSites=0 تعود 1', () async {
       SharedPreferences.setMockInitialValues(
@@ -590,6 +598,37 @@ group('parser fixtures', () {
       expect(s.cleanPhone('Phone: +970 59 123 4567 ext 123'),
           '+970 59 123 4567');
       expect(s.cleanPhone('الهاتف:+966 50 123 4567'), '+966 50 123 4567');
+    });
+  });
+
+  group('بنود 7: الواجهة (widget tests — بدون تعديل lib)', () {
+    testWidgets('_hms بمدة سالبة تعرض 00:00 (بند 7.1)', (tester) async {
+      SharedPreferences.setMockInitialValues({'onboarding_done': true});
+      final state = ScraperState();
+      state.status = 'اختبار';
+      state.waitLabel = 'انتظار';
+      state.waitEndsAt = DateTime.now().subtract(const Duration(seconds: 5));
+      await tester.pumpWidget(ChangeNotifierProvider<ScraperState>.value(
+        value: state,
+        child: const MaterialApp(home: HomeScreen()),
+      ));
+      await tester.pump();
+      expect(find.textContaining('00:00'), findsOneWidget);
+    });
+
+    testWidgets('_whatsappDigits: رقم ناقص بلا زر واتساب (بند 7.2)',
+        (tester) async {
+      SharedPreferences.setMockInitialValues({'onboarding_done': true});
+      final state = ScraperState();
+      state.leads.add(Lead(title: 'قصير', phone: '+123'));
+      state.leads.add(Lead(title: 'كامل', phone: '+97059123456'));
+      await tester.pumpWidget(ChangeNotifierProvider<ScraperState>.value(
+        value: state,
+        child: const MaterialApp(home: ResultsScreen()),
+      ));
+      await tester.pump();
+      // الرقم الناقص (< 7 أرقام) لا يعطي زر واتساب، والكامل يعطيه — زر واحد.
+      expect(find.byIcon(Icons.chat), findsOneWidget);
     });
   });
 }
