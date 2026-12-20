@@ -2014,48 +2014,7 @@ class ScraperState extends ChangeNotifier {
     v = stripLabel(v);
     // امتداد الهاتف (مثل "ext 123") ليس جزءاً من الرقم (بند 6.4).
     v = v.replaceFirst(
-        RegExp(r'\s*(?:ext|extension|تحويلة)\.?\s*\d+\s*
-
-  String _cleanWeb(String s) {
-    var v = s.trim();
-    var scheme = 'https://';
-    if (v.startsWith('https://')) {
-      v = v.substring(8);
-    } else if (v.startsWith('http://')) {
-      scheme = 'http://';
-      v = v.substring(7);
-    }
-    v = v.split('?').first.split('#').first;
-    while (v.endsWith('/')) {
-      v = v.substring(0, v.length - 1);
-    }
-    if (v.isEmpty) return '';
-    return '$scheme$v';
-  }
-
-  String _cleanAddr(String s) {
-    final v = s
-        .replaceAll(RegExp(r'[\uE000-\uF8FF]'), '')
-        .replaceFirst(RegExp(r'^\s*(?:العنوان|عنوان)\s*[:：]\s*'), '')
-        .trim();
-    return stripLabel(v);
-  }
-
-  List<Lead> filter(String q) {
-    if (q.trim().isEmpty) return leads;
-    final k = q.trim().toLowerCase();
-    return leads
-        .where((l) =>
-            l.title.toLowerCase().contains(k) ||
-            l.emails.toLowerCase().contains(k) ||
-            l.category.toLowerCase().contains(k) ||
-            l.phone.toLowerCase().contains(k) ||
-            l.website.toLowerCase().contains(k) ||
-            l.address.toLowerCase().contains(k))
-        .toList();
-  }
-}
-,
+        RegExp(r'\s*(?:ext|extension|تحويلة)\.?\s*\d+\s*$',
             caseSensitive: false),
         '');
     return v.replaceAll(RegExp(r'[^\d+ ()-]'), '').trim();
