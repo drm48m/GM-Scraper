@@ -70,6 +70,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         'آخر خطأ: ${state.lastError ?? '-'}\n'
         'الحالة: ${state.status}\n'
         'النتائج: ${state.leads.length}\n'
+        'notification=${state.notificationState} | checked_at=${state.notificationCheckedAt ?? '-'}\n'
         'النظام: ${Platform.operatingSystemVersion}';
     showDialog<void>(
       context: context,

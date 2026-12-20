@@ -218,6 +218,33 @@ class SettingsScreen extends StatelessWidget {
                 },
               ),
               ListTile(
+                leading: const Icon(Icons.notifications_active),
+                title: const Text('اختبار الإشعار'),
+                subtitle: const Text('يعرض إشعاراً تجريبياً ثم يوقفه'),
+                onTap: () async {
+                  if (state.running) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(content: Text('في مهمة جارية')));
+                    return;
+                  }
+                  final result = await state.testNotification();
+                  if (!context.mounted) return;
+                  showDialog<void>(
+                    context: context,
+                    builder: (ctx) => AlertDialog(
+                      title: const Text('نتيجة اختبار الإشعار'),
+                      content: Text(result),
+                      actions: [
+                        TextButton(
+                          onPressed: () => Navigator.of(ctx).pop(),
+                          child: const Text('إغلاق'),
+                        ),
+                      ],
+                    ),
+                  );
+                },
+              ),
+              ListTile(
                 title: Text('الكاش: ${state.cacheSize} مكان محفوظ'),
                 subtitle: const Text(
                     'الأماكن اللي انجمعت قبل ما بتنفتح على جوجل مرة ثانية'),
@@ -273,6 +300,7 @@ class SettingsScreen extends StatelessWidget {
         'آخر خطأ: ${state.lastError ?? '-'}\n'
         'الحالة: ${state.status}\n'
         'النتائج: ${state.leads.length}\n'
+        'notification=${state.notificationState} | checked_at=${state.notificationCheckedAt ?? '-'}\n'
         'وضع المتصفح: سطح المكتب\n'
         'إجراء no-feed: ${state.settings.noFeedAction}\n'
         'النظام: ${Platform.operatingSystemVersion}';

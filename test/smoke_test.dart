@@ -21,6 +21,7 @@ import 'package:flutter/material.dart';
 import 'package:maps_lead_kit/scraper/site_scanner.dart';
 import 'package:maps_lead_kit/ui/home_screen.dart';
 import 'package:maps_lead_kit/ui/results_screen.dart';
+import 'package:flutter_foreground_task/flutter_foreground_task.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -629,6 +630,18 @@ group('parser fixtures', () {
       await tester.pump();
       // الرقم الناقص (< 7 أرقام) لا يعطي زر واتساب، والكامل يعطيه — زر واحد.
       expect(find.byIcon(Icons.chat), findsOneWidget);
+    });
+  });
+
+  group('بند 6: نتائج الخدمة (بدون جهاز)', () {
+    test('describeServiceResult تحوّل الفشل إلى سبب مقروء', () {
+      expect(
+          ScraperState.describeServiceResult(
+              const ServiceRequestFailure(error: 'boom')),
+          'failed: boom');
+      expect(
+          ScraperState.describeServiceResult(const ServiceRequestSuccess()),
+          'ok');
     });
   });
 }

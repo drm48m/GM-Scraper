@@ -11,11 +11,14 @@ Future<void> main() async {
 
   FlutterForegroundTask.init(
     androidNotificationOptions: AndroidNotificationOptions(
-      channelId: 'gm_scraper_task',
+      channelId: 'gm_scraper_task_v2',
       channelName: 'GM Scraper Service',
       channelDescription: 'إبقاء التطبيق يعمل أثناء جمع البيانات',
-      channelImportance: NotificationChannelImportance.LOW,
-      priority: NotificationPriority.LOW,
+      channelImportance: NotificationChannelImportance.DEFAULT,
+      priority: NotificationPriority.DEFAULT,
+      playSound: false,
+      enableVibration: false,
+      onlyAlertOnce: true,
     ),
     iosNotificationOptions: const IOSNotificationOptions(),
     foregroundTaskOptions: ForegroundTaskOptions(

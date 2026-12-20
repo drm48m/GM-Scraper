@@ -75,6 +75,13 @@ class _OnboardingScreenState extends State<OnboardingScreen>
     try {
       await FlutterForegroundTask.requestIgnoreBatteryOptimization();
     } catch (_) {}
+    // بند 2.2: طلب صلاحية الإشعارات مرة واحدة مع طلب البطارية.
+    try {
+      var perm = await FlutterForegroundTask.checkNotificationPermission();
+      if (perm != NotificationPermission.granted) {
+        await FlutterForegroundTask.requestNotificationPermission();
+      }
+    } catch (_) {}
     await _refresh();
   }
 
