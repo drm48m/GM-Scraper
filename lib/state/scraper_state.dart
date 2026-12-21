@@ -248,6 +248,48 @@ class ScraperState extends ChangeNotifier {
 
   // ------------------------------------------------------------ lifecycle ----
 
+  /// إغلاق آمن (B5): إيقاف كل المؤقتات عند إغلاق الشاشة حتى لا يستمر
+  /// `notifyListeners`/دفع الإشعارات بعد dispose. مهمة جارية تُوقف بـ
+  /// `stop()` وليس من هنا.
+  @override
+  void dispose() {
+    _heartbeat?.cancel();
+    _heartbeat = null;
+    _pushTimer?.cancel();
+    _pushTimer = null;
+    super.dispose();
+  }
+
+  /// نبضة القلب (بند 11) — تبدأ عند التشغيل وتُلغى في [dispose] (B5).
+  void _startHeartbeat() {
+    _lastBeatAt = DateTime.now();
+    _beatTicks = 0;
+    _heartbeat?.cancel();
+    _heartbeat = Timer.periodic(const Duration(seconds: 30), (_) => _beat());
+  }
+
+  /// دفع مؤجَّل واحد للإشعار بعد [delay] (بند 3.1) — يُستبدل بآخر دائماً
+  /// ويُلغى كلياً في [dispose] (B5).
+  void _schedulePush(Duration delay) {
+    _pushTimer?.cancel();
+    _pushTimer = Timer(delay, () {
+      _pushTimer = null;
+      _pushNotification();
+    });
+  }
+
+  /// للاختبار فقط (B5): تشغيل المؤقتات كما في التشغيل الحقيقي.
+  @visibleForTesting
+  void debugStartTimers() {
+    _startHeartbeat();
+    _schedulePush(const Duration(milliseconds: 1500));
+  }
+
+  /// للاختبار فقط (B5): هل ما زال هناك مؤقت نشط؟
+  @visibleForTesting
+  bool get debugTimersActive =>
+      (_heartbeat?.isActive ?? false) || (_pushTimer?.isActive ?? false);
+
   Future<void> init() async {
     await settings.load();
     await _cache.load();
@@ -387,12 +429,7 @@ class ScraperState extends ChangeNotifier {
       if (since.inMilliseconds < 2000) {
         // لا يُفقد التحديث: مؤقت واحد يدفع القيمة الأحدث بعد انتهاء
         // الثانيتين (بند 3.1) — الحالة النهائية تُلغيه وتُدفع فوراً.
-        _pushTimer?.cancel();
-        _pushTimer = Timer(Duration(milliseconds: 2000 - since.inMilliseconds),
-            () {
-          _pushTimer = null;
-          _pushNotification();
-        });
+        _schedulePush(Duration(milliseconds: 2000 - since.inMilliseconds));
         return;
       }
     }
@@ -658,10 +695,7 @@ class ScraperState extends ChangeNotifier {
       await prefs.setString('run_at', DateTime.now().toIso8601String());
     } catch (_) {}
     // نبضة القلب (بند 11).
-    _lastBeatAt = DateTime.now();
-    _beatTicks = 0;
-    _heartbeat?.cancel();
-    _heartbeat = Timer.periodic(const Duration(seconds: 30), (_) => _beat());
+    _startHeartbeat();
     _log('🚀 ' +
         jobQuery +
         (jobCity.isEmpty ? '' : ' — ' + jobCity) +

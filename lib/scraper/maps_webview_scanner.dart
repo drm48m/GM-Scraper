@@ -85,6 +85,18 @@ class MapsBrowser {
   InAppWebViewController? _c;
   Completer<void>? _loadDone;
   bool _loadError = false;
+
+  // --- B3: جيل التنقّل — يميّز حدث التحميل المتأخر للصفحة السابقة ---
+  /// يزداد مع كل loadUrl في [_go].
+  int _navSeq = 0;
+
+  /// رابط التنقّل الجاري (يُقارن مع رابط الحدث).
+  String _pendingUrl = '';
+
+  /// آخر صفحة أُعلن بدء تحميلها (يغطي التحويل redirect).
+  int _startedSeq = -1;
+  String _startedUrl = '';
+
   final Random _rng = Random();
 
   // ---------------------------------------------------------------- JS ----
@@ -486,9 +498,14 @@ return JSON.stringify({url:location.href.slice(0,160),title:document.title,place
         _c = c;
         if (!ready.isCompleted) ready.complete();
       },
+      onLoadStart: (c, u) {
+        // بداية تحميل حقيقية ضمن الجيل الحالي — تُستخدم لقبول حدث
+        // الصفحة نفسها حتى بعد تحويل (redirect) (B3).
+        _startedSeq = _navSeq;
+        _startedUrl = _normNavUrl(u?.toString() ?? '');
+      },
       onLoadStop: (c, u) {
-        final d = _loadDone;
-        if (d != null && !d.isCompleted) d.complete();
+        _completeLoad(u?.toString() ?? '');
       },
       onReceivedError: (c, req, err) {
         // net::ERR_ABORTED is a normal "navigation cancelled" event that
@@ -499,8 +516,7 @@ return JSON.stringify({url:location.href.slice(0,160),title:document.title,place
           _loadError = true;
           _lastGoError = 'page-error';
           _lastErrorDetail = err.description;
-          final d = _loadDone;
-          if (d != null && !d.isCompleted) d.complete();
+          _completeLoad(req.url?.toString() ?? '');
         }
       },
     );
@@ -513,6 +529,8 @@ return JSON.stringify({url:location.href.slice(0,160),title:document.title,place
     final h = _headless;
     _headless = null;
     _c = null;
+    _loadDone = null; // B3: لا انتظار بعد الإغلاق
+    _navSeq = _navSeq + 1; // B3: إبطال أي حدث متأخر
     try {
       await h?.dispose();
     } catch (_) {}
@@ -652,6 +670,9 @@ return JSON.stringify({url:location.href.slice(0,160),title:document.title,place
     }
     _loadError = false;
     _lastGoError = '';
+    // جيل تنقّل جديد (B3): أي حدث تحميل متبقي من التنقّل السابق يُتجاهل.
+    _navSeq = _navSeq + 1;
+    _pendingUrl = url;
     final done = Completer<void>();
     _loadDone = done;
     try {
@@ -659,17 +680,67 @@ return JSON.stringify({url:location.href.slice(0,160),title:document.title,place
       await done.future.timeout(timeout);
     } on TimeoutException {
       _lastGoError = 'timeout';
+      _loadDone = null;
       try {
         await c.stopLoading();
       } catch (_) {}
       return false;
     } catch (_) {
       _lastGoError = 'nav-error';
+      _loadDone = null;
       return false;
     }
     if (!_loadError) return true;
     // فحص أخير: أحياناً يصل خطأ بعد تحميل الصفحة فعلاً — نتأكد من المحتوى.
     return await _looksLoaded();
+  }
+
+  /// تطبيع الرابط للمقارنة: يُسقط جزء # والشرطات الأخيرة.
+  static String _normNavUrl(String raw) {
+    var u = raw.trim();
+    if (u.isEmpty) return '';
+    final hash = u.indexOf('#');
+    if (hash >= 0) {
+      u = u.substring(0, hash);
+    }
+    while (u.endsWith('/')) {
+      u = u.substring(0, u.length - 1);
+    }
+    return u;
+  }
+
+  /// B3 (عامة للاختبار): هل يُكمل حدث تحميل هذا التنقّل الجاري؟
+  ///
+  /// يُكمل فقط إذا كان الحدث للصفحة المطلوبة نفسها (finishedUrl ==
+  /// pendingUrl)، أو لصفحة أُعلن بدء تحميلها ضمن نفس جيل التنقّل
+  /// (startedSeq == navSeq) وهي الحالة التي يظهر فيها التحويل redirect.
+  /// الحدث المتأخر للصفحة السابقة يُتجاهل تماماً فلا يُقرأ HTML قديم.
+  static bool loadEventCompletesNav({
+    required String finishedUrl,
+    required String pendingUrl,
+    String startedUrl = '',
+    int startedSeq = -1,
+    required int navSeq,
+  }) {
+    final f = _normNavUrl(finishedUrl);
+    if (f.isEmpty) return false;
+    if (f == _normNavUrl(pendingUrl)) return true;
+    return f == startedUrl && startedSeq == navSeq;
+  }
+
+  void _completeLoad(String finishedUrl) {
+    final d = _loadDone;
+    if (d == null || d.isCompleted) return;
+    if (!loadEventCompletesNav(
+      finishedUrl: finishedUrl,
+      pendingUrl: _pendingUrl,
+      startedUrl: _startedUrl,
+      startedSeq: _startedSeq,
+      navSeq: _navSeq,
+    )) {
+      return;
+    }
+    d.complete();
   }
 
   Future<bool> _looksLoaded() async {
