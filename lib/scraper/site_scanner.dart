@@ -101,6 +101,7 @@ class SiteScanner {
     // إيميلات معروفة مسبقاً لا تُمسح عند إعادة الفحص (بند 5.2) — نفس
     // منطق collectFromHtml (بند 3: seedEmails قابلة للاختبار).
     final emails = seedEmails(lead.emails);
+    final pinned = emails.keys.toSet();
 
     String? working;
     String homepage = '';
@@ -172,7 +173,7 @@ class SiteScanner {
     }
     lead.scanNote =
         'صفحات: ' + pagesOk.toString() + '/' + pagesTried.toString();
-    lead.emails = _pick(emails, host);
+    lead.emails = _pick(emails, host, pinned);
     _setEmailMeta(lead);
     lead.updateScore();
   }
@@ -180,8 +181,9 @@ class SiteScanner {
   /// Used for HTML coming from a rendered (JavaScript) page.
   void collectFromHtml(String html, Lead lead, {bool withSocials = true}) {
     final emails = seedEmails(lead.emails);
+    final pinned = emails.keys.toSet();
     _collect(html, lead, emails, withSocials: withSocials);
-    lead.emails = _pick(emails, _hostOf(lead.website));
+    lead.emails = _pick(emails, _hostOf(lead.website), pinned);
     _setEmailMeta(lead);
   }
 
@@ -469,13 +471,17 @@ class SiteScanner {
     return 'خطأ';
   }
 
-  /// Best 3 emails: mailto links and same-domain addresses first.
-  String _pick(Map<String, bool> emails, String host) {
+  /// أفضل 3 إيميلات: روابط mailto ونفس النطاق أولاً — لكن الإيميلات
+  /// المحفوظة (المزروعة من [seedEmails]) لا تُسقط أبداً مهما كثر الجديد؛
+  /// لا يقل العدد النهائي عن 3 ولا عن عدد الإيميلات المحفوظة (بند 5.2).
+  String _pick(Map<String, bool> emails, String host, Set<String> pinned) {
     final list = emails.entries.toList();
     final idx = <String, int>{
       for (var i = 0; i < list.length; i++) list[i].key: i,
     };
     int rank(MapEntry<String, bool> e) {
+      // محفوظة = بيانات المستخدم: تبقى أولاً وخارج الترتيب.
+      if (pinned.contains(e.key)) return -1;
       final domain = e.key.split('@').last;
       final same = host.isNotEmpty &&
           (domain == host || domain.endsWith('.$host'));
@@ -486,6 +492,8 @@ class SiteScanner {
       final c = rank(a).compareTo(rank(b));
       return c != 0 ? c : idx[a.key]!.compareTo(idx[b.key]!);
     });
-    return list.take(3).map((e) => e.key).join('; ');
+    // الحد: 3 على الأقل، ولا يقل أبداً عن عدد الإيميلات المحفوظة.
+    final limit = pinned.length > 3 ? pinned.length : 3;
+    return list.take(limit).map((e) => e.key).join('; ');
   }
 }
