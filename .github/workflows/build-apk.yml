@@ -237,7 +237,8 @@ jobs:
             done
             exit 1
           fi
-          test -f BUILD_OK      - name: Verify APK signature
+          test -f BUILD_OK
+      - name: Verify APK signature
         run: |
           APK=build/app/outputs/flutter-apk/app-release.apk
           SDK="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
