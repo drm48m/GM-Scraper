@@ -159,7 +159,8 @@ jobs:
           }
           GRADLE_SIGNING
           fi
-          grep -q "signingConfig signingConfigs.release" "$G" || { echo "::error::signing NOT applied"; exit 1; }      - name: Install dependencies
+          grep -q "signingConfig signingConfigs.release" "$G" || { echo "::error::signing NOT applied"; exit 1; }
+      - name: Install dependencies
         run: flutter pub get
 
       - name: Analyze (errors fail the build; infos and warnings do not)
@@ -230,14 +231,16 @@ jobs:
             tail -40 "$LOG_DIR/attempt-5.log"
             exit 1
           fi
-          test -f BUILD_OK      - name: Verify APK signature
+          test -f BUILD_OK
+      - name: Verify APK signature
         run: |
           APK=build/app/outputs/flutter-apk/app-release.apk
           SDK="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
           APKSIGNER=$(find "$SDK/build-tools" -name apksigner 2>/dev/null | sort -V | tail -1)
           "$APKSIGNER" verify --print-certs "$APK" | tee apk_certs.txt
           FP=$(grep 'SHA-256 digest' apk_certs.txt | head -1 | awk '{print $NF}')
-          echo "::notice title=signing::cert SHA-256: $FP"      - name: Verify APK manifest (service + permissions)
+          echo "::notice title=signing::cert SHA-256: $FP"
+      - name: Verify APK manifest (service + permissions)
         run: |
           APK=build/app/outputs/flutter-apk/app-release.apk
           SDK="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
