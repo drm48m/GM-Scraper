@@ -107,20 +107,24 @@ void main() {
   group('B5 — إيقاف المؤقتات عند إغلاق الشاشة', () {
     test('dispose يوقف نبضة القلب والدفع المؤجَّل', () async {
       final s = ScraperState();
-      s.debugStartTimers();
+      addTearDown(s.dispose); // تنظيف مضمون مهما ترتّب الفشل
+      // مهلة دفع قصيرة + انتظار مريح فوقها: لا يعتمد الاختبار على ساعة
+      // الجدار ولا على سرعة المجرّ (يقلّل تذبذب CI).
+      s.debugStartTimers(pushDelay: const Duration(milliseconds: 120));
       expect(s.debugTimersActive, isTrue);
       s.dispose();
       expect(s.debugTimersActive, isFalse);
       // لا ينبض شيء بعد الإغلاق — لا notifyListeners ولا دفع إشعار.
-      await Future<void>.delayed(const Duration(milliseconds: 1600));
+      await Future<void>.delayed(const Duration(milliseconds: 400));
       expect(s.debugTimersActive, isFalse);
     });
 
     test('المؤقتات تعمل فعلاً قبل الإغلاق', () async {
       final s = ScraperState();
+      addTearDown(s.dispose);
       expect(s.debugTimersActive, isFalse);
-      s.debugStartTimers();
-      await Future<void>.delayed(const Duration(milliseconds: 50));
+      s.debugStartTimers(pushDelay: const Duration(milliseconds: 2000));
+      await Future<void>.delayed(const Duration(milliseconds: 20));
       expect(s.debugTimersActive, isTrue);
       s.dispose();
       expect(s.debugTimersActive, isFalse);

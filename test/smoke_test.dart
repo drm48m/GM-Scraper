@@ -605,7 +605,13 @@ group('parser fixtures', () {
   group('بنود 7: الواجهة (widget tests — بدون تعديل lib)', () {
     testWidgets('_hms بمدة سالبة تعرض 00:00 (بند 7.1)', (tester) async {
       SharedPreferences.setMockInitialValues({'onboarding_done': true});
-      final state = ScraperState();
+      // HomeScreen يشغّل state.init() في post-frame callback لا يُراقَب —
+      // نوجّهه لمجلد مؤقت (لا قنوات منصة) وننظّف عند نهاية الاختبار.
+      final dir = await Directory.systemTemp.createTemp('gm_home');
+      addTearDown(() async {
+        await dir.delete(recursive: true);
+      });
+      final state = ScraperState()..debugDocsDir = dir;
       state.status = 'اختبار';
       state.waitLabel = 'انتظار';
       state.waitEndsAt = DateTime.now().subtract(const Duration(seconds: 5));
