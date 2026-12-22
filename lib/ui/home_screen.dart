@@ -212,16 +212,34 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
   /// بند 2.3: حالة التوقف — عدّاد للحصة، أو ✓ جاهز، أو نص فقط.
   List<Widget> _stopWidgets(ScraperState state, JobMeta job) {
+    // العدّاد (mm:ss) بالزاوية تحت زر X — أثناء الانتظار فقط
+    // (استراحة/حصة/حظر) وللبطاقة النشطة فقط — بلا تكرار (بند العدّاد).
+    final isActiveCard = job.id == state.activeJobId;
+    if (isActiveCard) {
+      final waitEnd = state.waitEndsAt;
+      if (waitEnd != null && DateTime.now().isBefore(waitEnd)) {
+        return [
+          Align(
+            alignment: AlignmentDirectional.bottomEnd,
+            child: _CountdownText(target: waitEnd),
+          ),
+        ];
+      }
+    }
     final sr = job.stopReason;
     if (sr.isEmpty || job.phase == 'done') return const [];
     if (sr == 'quota') {
       final resumeAt = state.quotaResumeAt;
       if (DateTime.now().isBefore(resumeAt)) {
         return [
-          Align(
-            alignment: AlignmentDirectional.bottomEnd,
-            child: _CountdownText(target: resumeAt),
-          ),
+          if (isActiveCard)
+            Align(
+              alignment: AlignmentDirectional.bottomEnd,
+              child: _CountdownText(target: resumeAt),
+            )
+          else
+            Text('بانتظار الحصة',
+                style: const TextStyle(color: Colors.black54, fontSize: 12)),
         ];
       }
       return [
@@ -425,11 +443,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                         onPressed: () => _openResults(state, job),
                         child: const Text('فتح النتائج'),
                       ),
-                    TextButton(
-                      onPressed: () => _confirmDelete(state, job),
-                      child: const Text('حذف',
-                          style: TextStyle(color: Colors.red)),
-                    ),
                   ]),
                 ],
               ),
@@ -940,7 +953,10 @@ class _LiveLogCardState extends State<_LiveLogCard>
                       style: const TextStyle(
                           fontSize: 12, fontWeight: FontWeight.w600)),
                 ),
-                if (waitEnd != null)
+                // بند العدّاد: لا يعرض السجل سطر "استراحة قصيرة" — العدّاد
+                // بالبطاقة كافي. يظهر هذا السطر احتياطياً فقط عند غياب
+                // البطاقات تماماً (لا تكرار مع العدّاد بالزاوية).
+                if (waitEnd != null && state.incompleteJobs.isEmpty)
                   Text(
                     (state.waitLabel.isEmpty ? 'انتظار' : state.waitLabel) +
                         ' ' +

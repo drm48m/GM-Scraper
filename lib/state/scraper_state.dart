@@ -1021,7 +1021,7 @@ class ScraperState extends ChangeNotifier {
     final cityMissing = cityNotFound(jobCity, center);
     _log(
         cityMissing
-            ? '⚠️ ما انلقت المدينة — بحث بمنطقة وحدة'
+            ? '⚠️ ما ا��لقت المدينة — بحث بمنطقة وحدة'
             : 'المدينة: ' +
                 (jobCity.isEmpty ? 'منطقة وحدة' : jobCity) +
                 ' — ' +
@@ -1562,7 +1562,864 @@ class ScraperState extends ChangeNotifier {
       // 30-minute wait used to rebuild the UI 3600 times.
       if (label != null && (lastSec < 0 || (lastSec - left.inSeconds) >= 30)) {
         lastSec = left.inSeconds;
-        status = '$label ${_fmt(left)}';
+        // العدّاد (mm:ss) يُعرض بزاوية البطاقة فقط — الحالة: النص بلا عدّاد.
+        status = label.replaceAll(RegExp(r'\s*—
+      }
+      final ms = left.inMilliseconds < 1000 ? left.inMilliseconds + 1 : 1000;
+      await Future.delayed(Duration(milliseconds: ms));
+    }
+  }
+
+  String _fmt(Duration d) {
+    final m = d.inMinutes;
+    final s = d.inSeconds % 60;
+    return '${m.toString().padLeft(2, '0')}:${s.toString().padLeft(2, '0')}';
+  }
+
+  /// تأخير عشوائي بعد كل صفحة جوجل + استراحة كل N صفحة.
+  Future<bool> _afterGooglePage() async {
+    _googlePages++;
+    final span = max(1, settings.delayMaxMs - settings.delayMinMs + 1);
+    final ms = settings.delayMinMs + _rng.nextInt(span);
+    if (!await _sleep(Duration(milliseconds: ms))) return false;
+    if (settings.breakEvery > 0 && _googlePages % settings.breakEvery == 0) {
+      final secs = 60 + _rng.nextInt(121);
+      return _sleep(Duration(seconds: secs),
+          label: 'استراحة قصيرة لتجنب الحظر —');
+    }
+    return true;
+  }
+
+  /// جوجل طلبت تهدئة: ننتظر 10 دقايق ثم 30، وبعدها نوقف المهمة.
+  /// true = نكمل (بعد الانتظار)، false = نوقف.
+  Future<bool> _handleBlock(MapsBrowser b) async {
+    _blockStrikes++;
+    if (settings.debugMode) {
+      _debug('حظر مؤقت رقم $_blockStrikes\n');
+    }
+    if (_blockStrikes > 2) {
+      lastError =
+          'جوجل ما زالت تحظر الطلبات — توقفت المهمة. بدّل الشبكة (واي فاي/بيانات) ثم اضغط استئناف';
+      status = 'توقف: حظر مؤقت من جوجل';
+      return false;
+    }
+    final minutes = _blockStrikes == 1 ? 10 : 30;
+    lastError = 'جوجل طلبت تهدئة — الانتظار $minutes دقيقة ثم إعادة المحاولة تلقائياً';
+    final ok = await _sleep(Duration(minutes: minutes),
+        label: 'جوجل طلبت تهدئة — انتظار');
+    if (!ok) return false;
+    // A fresh session also resets the fingerprint; if the new browser cannot
+    // be created, stop instead of continuing on a dead one.
+    final restarted = await b.restart();
+    if (!restarted) {
+      lastError = 'تعذر إنشاء جلسة متصفح جديدة — توقفت المهمة. أعد تشغيل التطبيق.';
+      status = 'توقف: تعذر إنشاء الجلسة';
+      return false;
+    }
+    if (!await _sleep(Duration(seconds: 5 + _rng.nextInt(8)))) return false;
+    return true;
+  }
+
+  bool _detailQuotaOk() {
+    final limit = settings.hourlyDetailLimit;
+    if (limit <= 0) return true;
+    final now = DateTime.now().millisecondsSinceEpoch;
+    _detailTimes.removeWhere((t) => now - t > 3600000);
+    if (_detailTimes.length < limit) return true;
+    final waitMin = ((_detailTimes.first + 3600000 - now) / 60000).ceil();
+    status =
+        'وصلنا حد $limit صفحة تفاصيل بالساعة — استأنف المهمة بعد $waitMin دقيقة تقريباً';
+    lastError =
+        'وصلنا حد $limit صفحة تفاصيل بالساعة (حماية من الحظر). النتائج محفوظة — اضغط استئناف بعد $waitMin دقيقة.';
+    return false;
+  }
+
+  void _recordDetail() {
+    _detailTimes.add(DateTime.now().millisecondsSinceEpoch);
+    SharedPreferences.getInstance().then((p) {
+      p.setStringList('detail_times', _detailTimes.map((e) => '$e').toList());
+    }).catchError((_) {});
+  }
+
+  // --- معايرة التقدير (بند 3.3) — بالذاكرة فقط ---
+  final List<double> _detailSecSamples = <double>[];
+  final List<double> _siteSecSamples = <double>[];
+  final List<double> _deepSecSamples = <double>[];
+
+  void _sampleTime(List<double> bucket, double secs) {
+    if (secs <= 0) return;
+    bucket.add(secs);
+    if (bucket.length > 20) bucket.removeAt(0);
+  }
+
+  static double _avg(List<double> s) =>
+      s.isEmpty ? 0 : s.reduce((a, b) => a + b) / s.length;
+
+  /// "بعد المعايرة فقط" (بند 3.4): 5 عينات على الأقل في أي قناعة.
+  bool get calibrated =>
+      _detailSecSamples.length >= 5 ||
+      _siteSecSamples.length >= 5 ||
+      _deepSecSamples.length >= 5;
+
+  /// تقدير الوقت المتبقي للواجهة (بند 3.4) — null قبل معرفة الشركات.
+  Estimate? get estimateNow {
+    final detailRemaining = leads
+        .where((l) => !l.detailsDone && l.mapsUrl.isNotEmpty)
+        .length;
+    final siteRemaining =
+        leads.where((l) => l.website.isNotEmpty && l.fetchStatus.isEmpty).length;
+    final deepRemaining =
+        leads.where((l) => l.emails.isEmpty && l.website.isNotEmpty).length;
+    return estimateRemaining(
+      leadsCount: leads.length,
+      detailRemaining: detailRemaining,
+      siteRemaining: siteRemaining,
+      deepRemaining: deepRemaining,
+      detailSecs: _detailSecSamples.length >= 5 ? _avg(_detailSecSamples) : kEstDetailSecs,
+      siteSecs: _siteSecSamples.length >= 5 ? _avg(_siteSecSamples) : kEstSiteSecs,
+      deepSecs: _deepSecSamples.length >= 5 ? _avg(_deepSecSamples) : kEstDeepSecs,
+    );
+  }
+
+  /// وقت جاهزية الاستئناف بعد الحصة — للواجهة (بند 2.3).
+  DateTime get quotaResumeAt => resumeAtFrom(_detailTimes);
+
+  Future<void> _loadDetailTimes() async {
+    try {
+      final p = await SharedPreferences.getInstance();
+      final now = DateTime.now().millisecondsSinceEpoch;
+      _detailTimes = (p.getStringList('detail_times') ?? [])
+          .map((e) => int.tryParse(e) ?? 0)
+          .where((t) => now - t <= 3600000)
+          .toList();
+    } catch (e) {
+      // CR-6: فشل قراءة سجل الحصص يُسجَّل ولا يُبتلع.
+      _log('تحذير: فشل قراءة سجل الحصص: ' + e.toString(),
+          level: 'warn', phase: 'system');
+    }
+  }
+
+  // ---------------------------------------------------------------- cache ----
+
+  String _identityFor(Lead lead) {
+    final savedId = lead.placeId.trim();
+    if (savedId.startsWith('http://') || savedId.startsWith('https://')) {
+      return MapsClient.placeKey(savedId, lead.title);
+    }
+    if (savedId.isNotEmpty) return savedId.toLowerCase();
+    return MapsClient.placeKey(lead.mapsUrl, lead.title);
+  }
+
+  bool _applyCache(Lead l) {
+    final c = _cache.get(l.placeId);
+    if (c != null) {
+      l.copyFrom(c);
+      return true;
+    }
+    return false;
+  }
+
+  Future<void> _cacheLeads() async {
+    for (final l in leads) {
+      // Only cache a place when the site scan actually ran (or was skipped),
+      // otherwise the next run would skip its website check.
+      if (l.detailsDone && (l.fetchStatus.isNotEmpty || !settings.scanSites)) {
+        _cache.put(l);
+      }
+    }
+    await _cache.save();
+  }
+
+  Future<void> clearCache() async {
+    await _cache.clear();
+    notifyListeners();
+  }
+
+  // ---------------------------------------------------------- job control ----
+
+  Future<Directory> _jobsDir() async {
+    final dir = await _docsDir();
+    final jobsDir = Directory('${dir.path}/jobs');
+    if (!await jobsDir.exists()) await jobsDir.create(recursive: true);
+    return jobsDir;
+  }
+
+  JobMeta? jobById(String id) {
+    for (final j in jobs) {
+      if (j.id == id) return j;
+    }
+    return null;
+  }
+
+  /// البطاقات: الجارية أولاً، ثم الأحدث نشاطاً (updatedAt تنازلياً).
+  List<JobMeta> get sortedJobs {
+    final list = List<JobMeta>.from(jobs);
+    list.sort((a, b) {
+      final ra = (running && a.id == activeJobId) ? 0 : 1;
+      final rb = (running && b.id == activeJobId) ? 0 : 1;
+      if (ra != rb) return ra.compareTo(rb);
+      return b.updatedAt.compareTo(a.updatedAt);
+    });
+    return list;
+  }
+
+  /// المهام غير المكتملة (تظهر ببطاقات الاستئناف).
+  List<JobMeta> get incompleteJobs =>
+      sortedJobs.where((j) => j.phase != 'done').toList();
+
+  /// "النتائج المحفوظة": كل المهام المنتهية — حتى بلا نتائج (تظهر بـ"بدون
+  /// نتائج" ويمكن حذفها، فلا تستهلك الحد بلا مرئية) (بند 2.1).
+  List<JobMeta> get savedResultsJobs =>
+      sortedJobs.where((j) => j.phase == 'done').toList();
+
+  /// قاعدة السلامة: مهمة غير مكتملة بنفس البحث والمدينة تُكمَّل —
+  /// لا تُنشأ بطاقة مكررة أبداً. عامة للاختبار (بند 4.4).
+  @visibleForTesting
+  JobMeta? findIncompleteJob(String query, String city) {
+    for (final j in jobs) {
+      if (j.phase != 'done' && j.query == query && j.city == city) return j;
+    }
+    return null;
+  }
+
+  /// مهمة جديدة تُنشأ وتضاف للقائمة. false = بلغنا الحد الأقصى.
+  /// عامة للاختبار (بند 2.5).
+  @visibleForTesting
+  Future<bool> createJob(String query, String city, int grid) async {
+    if (jobs.length >= kMaxSavedJobs) return false;
+    final id = 'job_' + DateTime.now().millisecondsSinceEpoch.toString();
+    activeJobId = id;
+    jobQuery = query;
+    jobCity = city;
+    jobGrid = grid;
+    jobPhase = 'search';
+    jobIndex = 0;
+    freshCount = 0;
+    cachedCount = 0;
+    leads.clear();
+    activityLog.clear();
+    lastError = null;
+    lastPageType = '';
+    jobs.insert(
+        0,
+        JobMeta(
+            id: id,
+            query: query,
+            city: city,
+            grid: grid,
+            areasTotal: grid < 1 ? 1 : grid * grid));
+    await _saveJob('search', 0);
+    return true;
+  }
+
+  /// فتح مهمة محفوظة (نتائجها وسجلها) — تُرفض لو في مهمة جارية غيرها.
+  Future<bool> openJob(String id) async {
+    if (running && id != activeJobId) return false;
+    if (id == activeJobId && leads.isNotEmpty) return true;
+    activeJobId = id;
+    await loadJob(logForDoneJob: true);
+    _notify();
+    return true;
+  }
+
+  /// حذف مهمة وملف سجلها — يدوياً فقط (لا حذف تلقائي أبداً).
+  Future<void> deleteJob(String id) async {
+    if (running && id == activeJobId) return;
+    // اصرف الكتابات المعلّقة أولاً حتى لا تصل كتابة بعد الحذف (بند 1.6).
+    await _saveChain;
+    try {
+      final dir = await _jobsDir();
+      for (final name in ['$id.json', '$id.json.tmp', '$id.log.json', '$id.log.json.tmp']) {
+        final f = File('${dir.path}/$name');
+        if (await f.exists()) await f.delete();
+      }
+    } catch (_) {}
+    jobs.removeWhere((j) => j.id == id);
+    if (id == activeJobId) {
+      activeJobId = '';
+      leads.clear();
+      activityLog.clear();
+      jobQuery = '';
+      jobCity = '';
+      jobGrid = 1;
+      jobPhase = 'done';
+      jobIndex = 0;
+    }
+    status = 'تم حذف المهمة';
+    _notify();
+  }
+
+  Future<void> clearResults() async {
+    leads.clear();
+    freshCount = 0;
+    cachedCount = 0;
+    lastError = null;
+    lastPageType = '';
+    await _saveJob('done', 0);
+    status = 'تم مسح النتائج المحفوظة';
+    _notify();
+  }
+
+  bool get canResume => jobPhase != 'done' && jobQuery.isNotEmpty && !running;
+
+  /// وصلنا حد المهام المحفوظة — تقرأه الواجهة ثم تصفّره (بند 6.5).
+  bool limitReached = false;
+
+  bool consumeLimitReached() {
+    final v = limitReached;
+    limitReached = false;
+    return v;
+  }
+
+  /// ترحيل: ملف job_state.json القديم يصير مهمة أولى ثم يُحذف القديم.
+  /// المهمة المنقولة تبدأ بسجل فارغ (لا سجل قديم لنرحّله).
+  Future<void> _migrateLegacyJob() async {
+    try {
+      final dir = await _docsDir();
+      final legacy = File('${dir.path}/job_state.json');
+      if (!await legacy.exists()) return;
+      final data =
+          jsonDecode(await legacy.readAsString()) as Map<String, dynamic>;
+      final id = 'job_' + DateTime.now().millisecondsSinceEpoch.toString();
+      final now = DateTime.now().toIso8601String();
+      data['id'] = id;
+      data['createdAt'] = now;
+      data['updatedAt'] = now;
+      data['cancelled'] = false;
+      final jobsDir = await _jobsDir();
+      final tmp = File('${jobsDir.path}/$id.json.tmp');
+      await tmp.writeAsString(jsonEncode(data), flush: true);
+      await tmp.rename('${jobsDir.path}/$id.json');
+      await legacy.delete();
+    } catch (_) {}
+  }
+
+  Future<void> _loadJobs() async {
+    jobs.clear();
+    try {
+      final dir = await _jobsDir();
+      await for (final f in dir.list()) {
+        if (f is! File) continue;
+        final name = f.path.split('/').last;
+        if (!name.endsWith('.json') || name.endsWith('.log.json')) continue;
+        final id = name.substring(0, name.length - 5);
+        try {
+          final data =
+              jsonDecode(await f.readAsString()) as Map<String, dynamic>;
+          // اسم الملف هو المعرّف الصحيح (بند 1.7): إن اختلف الحقل الداخلي
+          // فالملف تالف (بقايا سباق قديم) — يُتجاهل بسطر تحذير ولا يُحذف.
+          final innerId = (data['id'] ?? '').toString();
+          if (innerId.isNotEmpty && innerId != id) {
+            _jobFileWarnings.add('⚠️ ملف مهمة تالف تم تجاهله: $name');
+            continue;
+          }
+          final leadsList = ((data['leads'] ?? []) as List);
+          var wp = 0, we = 0;
+          for (final item in leadsList) {
+            final m = Map<String, dynamic>.from(item as Map);
+            if ((m['phone'] ?? '').toString().isNotEmpty) wp++;
+            if ((m['emails'] ?? '').toString().isNotEmpty) we++;
+          }
+          jobs.add(JobMeta.fromJson({
+            ...data,
+            'id': id,
+            'totalLeads': leadsList.length,
+            'withPhone': wp,
+            'withEmail': we,
+          }));
+        } catch (_) {}
+      }
+    } catch (_) {}
+    // النشطة: أول مهمة غير مكتملة (الأحدث نشاطاً)، وإلا الأحدث.
+    if (jobs.isNotEmpty) {
+      final sorted = List<JobMeta>.from(jobs)
+        ..sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
+      JobMeta? pick;
+      for (final j in sorted) {
+        if (j.phase != 'done') {
+          pick = j;
+          break;
+        }
+      }
+      pick ??= sorted.first;
+      activeJobId = pick.id;
+    }
+  }
+
+  /// علامة run_active بقيت true = التطبيق انقتل أثناء مهمة (بند 11).
+  Future<void> _checkAbnormalExit() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      if (prefs.getBool('run_active') ?? false) {
+        _abnormalPhase = prefs.getString('run_phase') ?? '';
+        final at = prefs.getString('run_at') ?? '';
+        lastAbnormalExit = at.isEmpty ? 'none' : at;
+      }
+      await prefs.setBool('run_active', false);
+    } catch (e) {
+      // CR-6: فشل قراءة/كتابة علامة run_active يُسجَّل.
+      _log('تحذير: فشل علامة الإغلاق غير الطبيعي: ' + e.toString(),
+          level: 'warn', phase: 'system');
+    }
+  }
+
+  Future<void> resumeJob([String? id]) async {
+    if (running) return;
+    if (id != null && id != activeJobId) {
+      final ok = await openJob(id);
+      if (!ok) return;
+    }
+    await run(jobQuery, jobCity,
+        grid: jobGrid, startPhase: jobPhase, startIndex: jobIndex);
+  }
+
+  String get jobDetails {
+    final phaseName = _phaseName(jobPhase);
+    return 'المهمة: $jobQuery${jobCity.isEmpty ? '' : ' — $jobCity'}'
+        '\nالمرحلة: $phaseName ($jobIndex خطوة منجزة)'
+        '\nالنتائج المحفوظة: ${leads.length}';
+  }
+
+  Future<void> cancelJob([String? id]) async {
+    if (id != null && id != activeJobId) {
+      final ok = await openJob(id);
+      if (!ok) return;
+    }
+    jobPhase = 'done';
+    jobIndex = 0;
+    final meta = jobById(activeJobId);
+    if (meta != null) meta.cancelled = true;
+    await _saveJob('done', 0);
+    status = 'تم إلغاء المهمة غير المكتملة';
+    _notify();
+  }
+
+  void cancel() {
+    cancelled = true;
+    status = 'جاري الإلغاء...';
+    _notify();
+  }
+
+  /// كتابة ملف مهمة بشكل ذرّي: ملف مؤقت ثم rename (بند 1.8 — قابلة للاختبار).
+  @visibleForTesting
+  static Future<void> writeJobFile(
+      Directory dir, String id, String snapshot) async {
+    final file = File('${dir.path}/$id.json');
+    // Write to a temp file then rename: a kill mid-write cannot corrupt
+    // the saved job.
+    final tmp = File('${file.path}.tmp');
+    await tmp.writeAsString(snapshot, flush: true);
+    await tmp.rename(file.path);
+  }
+
+  /// يحفظ حالة المهمة (النسخة تُبنى فوراً والكتابة تتسلسل لتفادي التداخل).
+  /// كل مهمة بملف خاص: jobs/<id>.json (بند 4).
+  Future<void> _saveJob(String phase, int index) {
+    final prevPhase = jobPhase;
+    jobPhase = phase;
+    jobIndex = index;
+    final now = DateTime.now();
+    final meta = jobById(activeJobId);
+    if (meta != null) {
+      meta.phase = phase;
+      meta.index = index;
+      meta.totalLeads = leads.length;
+      meta.withPhone = withPhone;
+      meta.withEmail = withEmail;
+      meta.freshCount = freshCount;
+      meta.cachedCount = cachedCount;
+      meta.updatedAt = now;
+      // بند 1.2: حقول البطاقة — النطاق والتقدم وسبب التوقف.
+      meta.areasTotal = jobGrid < 1 ? 1 : jobGrid * jobGrid;
+      meta.areasDone = phase == 'search' ? index : meta.areasTotal;
+      meta.stopReason = cancelled
+          ? 'cancelled'
+          : (_quotaStopped
+              ? 'quota'
+              : (_haltedByGoogle
+                  ? 'blocked'
+                  : (lastError != null ? 'error' : '')));
+    }
+    // التقاط المعرّف قبل أي await — الكتابة للمعرّف الملتقَط لا لحقل
+    // activeJobId الذي قد يتغير بين البناء والكتابة (بند 1.1).
+    final jobId = activeJobId;
+    final snapshot = jsonEncode({
+      'id': jobId,
+      'query': jobQuery,
+      'city': jobCity,
+      'grid': jobGrid,
+      'phase': phase,
+      'index': index,
+      'freshCount': freshCount,
+      'cachedCount': cachedCount,
+      'createdAt': meta?.createdAt.toIso8601String() ?? now.toIso8601String(),
+      'updatedAt': now.toIso8601String(),
+      'cancelled': meta?.cancelled ?? false,
+      'googleInterpretedAs': meta?.googleInterpretedAs ?? '',
+      'stopReason': meta?.stopReason ?? '',
+      'areasDone': meta?.areasDone ?? 0,
+      'areasTotal': meta?.areasTotal ?? (jobGrid < 1 ? 1 : jobGrid * jobGrid),
+      'leads': leads.map((l) => l.toJson()).toList(),
+    });
+    _saveChain = _saveChain.then((_) async {
+      // منع إحياء مهمة محذوفة: اكتب فقط إن كان المعرّف ما زال بالقائمة (بند 1.5).
+      if (jobId.isEmpty || !jobs.any((j) => j.id == jobId)) return;
+      try {
+        final dir = await _jobsDir();
+        await writeJobFile(dir, jobId, snapshot);
+      } catch (e) {
+        // CR-6: فشل حفظ المهمة يُسجَّل ولا يُبتلع.
+        _log('تحذير: فشل حفظ المهمة ' + jobId + ': ' + e.toString(),
+            level: 'warn', phase: 'system');
+      }
+      // علامة الجريان + المرحلة للإغلاق غير الطبيعي (بند 11).
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setString('run_phase', phase);
+        await prefs.setString('run_at', DateTime.now().toIso8601String());
+      } catch (e) {
+        // CR-6: فشل كتابة علامة الإغلاق غير الطبيعي يُسجَّل.
+        _log('تحذير: فشل حفظ علامة الجريان: ' + e.toString(),
+            level: 'warn', phase: 'system');
+      }
+    });
+    if (prevPhase != phase) {
+      _flushLog(force: true);
+    }
+    return _saveChain;
+  }
+
+  /// Same as [_saveJob] but skipped when the last write was less than
+  /// [minGap] ago, so a 500-lead job does not rewrite ~200 KB per lead.
+  Future<void> _saveJobThrottled(String phase, int index,
+      {Duration minGap = const Duration(seconds: 5)}) {
+    jobPhase = phase;
+    jobIndex = index;
+    final now = DateTime.now();
+    if (now.difference(_lastSaveAt) < minGap) return Future.value();
+    _lastSaveAt = now;
+    return _saveJob(phase, index);
+  }
+
+  Future<void> loadJob({bool logForDoneJob = false}) async {
+    try {
+      final id = activeJobId; // التقاط قبل أي await (بند 1.3)
+      if (id.isEmpty) {
+        leads.clear();
+        activityLog.clear();
+        return;
+      }
+      final dir = await _jobsDir();
+      final file = File('${dir.path}/$id.json');
+      if (await file.exists()) {
+        final data =
+            jsonDecode(await file.readAsString()) as Map<String, dynamic>;
+        // إن تغيّرت المهمة أثناء القراءة لا تُطبَّق النتيجة على الحالة (بند 1.3).
+        if (id != activeJobId) return;
+        jobQuery = (data['query'] ?? '').toString();
+        jobCity = (data['city'] ?? '').toString();
+        jobGrid = (data['grid'] is int) ? data['grid'] as int : 1;
+        jobPhase = (data['phase'] ?? 'done').toString();
+        jobIndex = (data['index'] is int) ? data['index'] as int : 0;
+        freshCount = (data['freshCount'] is int) ? data['freshCount'] as int : 0;
+        cachedCount = (data['cachedCount'] is int) ? data['cachedCount'] as int : 0;
+        // بند 1.2: حقول البطاقة — الملفات القديمة بدونها = افتراضي.
+        final meta = jobById(id);
+        if (meta != null) {
+          meta.googleInterpretedAs =
+              (data['googleInterpretedAs'] ?? '').toString();
+          meta.stopReason = (data['stopReason'] ?? '').toString();
+          meta.areasDone = (data['areasDone'] is int) ? data['areasDone'] as int : 0;
+          meta.areasTotal = (data['areasTotal'] is int)
+              ? data['areasTotal'] as int
+              : (jobGrid < 1 ? 1 : jobGrid * jobGrid);
+        }
+        leads.clear();
+        final list = (data['leads'] ?? []) as List<dynamic>;
+        for (final item in list) {
+          leads.add(Lead.fromJson(Map<String, dynamic>.from(item as Map)));
+        }
+        // تنظيف السجل: السجل يبدأ فاضياً — لا يُحمَّل سجل جلسة سابقة
+        // لمهمة منتهية إلا بفتح صريح من المستخدم (سجل المهمة).
+        if (jobPhase == 'done' && !logForDoneJob) {
+          activityLog.clear();
+          _logDirty = false;
+        } else {
+          await _loadJobLog();
+        }
+        status = canResume
+            ? 'مهمة غير مكتملة (${leads.length} نتيجة) — اضغط استئناف'
+            : 'تم استرجاع ${leads.length} نتيجة محفوظة';
+        _notify();
+      }
+    } catch (_) {}
+  }
+
+  /// سجل النشاط المحفوظ لكل مهمة (بند 4): jobs/<id>.log.json.
+  Future<void> _loadJobLog() async {
+    final id = activeJobId; // التقاط قبل أي await (بند 1.3)
+    activityLog.clear();
+    _logDirty = false;
+    try {
+      if (id.isEmpty) return;
+      final dir = await _jobsDir();
+      final f = File('${dir.path}/$id.log.json');
+      if (!await f.exists()) return;
+      final list = jsonDecode(await f.readAsString()) as List<dynamic>;
+      // إن تغيّرت المهمة أثناء القراءة لا تُطبَّق الأسطر على الحالة (بند 1.3).
+      if (id != activeJobId) return;
+      for (final item in list) {
+        activityLog
+            .add(LogEntry.fromJson(Map<String, dynamic>.from(item as Map)));
+      }
+      if (activityLog.length > 300) {
+        activityLog.removeRange(0, activityLog.length - 300);
+      }
+      // سطر فاصل عند إعادة التشغيل: آخر سطر محفوظ قديم = إغلاق غير طبيعي.
+      if (activityLog.isNotEmpty && jobPhase != 'done') {
+        final last = activityLog.last.time;
+        if (DateTime.now().difference(last).inMinutes >= 2) {
+          activityLog.add(LogEntry(DateTime.now(), 'system', 'info',
+              '— أُعيد تشغيل التطبيق، استئناف المهمة —'));
+        }
+      }
+    } catch (_) {}
+  }
+
+  /// كتابة مخففة للسجل: كل 5 ثوانٍ كحد أقصى، أو فوراً عند force.
+  Future<void> _flushLog({bool force = false}) async {
+    try {
+      if (!_logDirty && !force) return;
+      if (!force &&
+          DateTime.now().difference(_lastLogWriteAt).inSeconds < 5) {
+        return;
+      }
+      // التقاط المعرّف قبل أي await + منع إعادة إنشاء سجل مهمة محذوفة (بند 1.2).
+      final id = activeJobId;
+      if (id.isEmpty || !jobs.any((j) => j.id == id)) return;
+      _logDirty = false;
+      _lastLogWriteAt = DateTime.now();
+      final dir = await _jobsDir();
+      final f = File('${dir.path}/$id.log.json');
+      final tmp = File('${f.path}.tmp');
+      await tmp.writeAsString(
+          jsonEncode(activityLog.map((e) => e.toJson()).toList()),
+          flush: true);
+      await tmp.rename(f.path);
+    } catch (e) {
+      // CR-6: لا ابتلاع صامت — تحذير واحد بالسجل (المهلة 5 ثوانٍ تقطع
+      // أي تسلسل متكرر لأن _lastLogWriteAt يُحدَّث قبل الكتابة).
+      _log('تحذير: فشل حفظ السجل: ' + e.toString(),
+          level: 'warn', phase: 'system');
+    }
+  }
+
+  /// Keeps the diagnostics report readable: HTML dumps from `probe()` are
+  /// large, and a 500-place job would otherwise grow it without limit.
+  /// سجل حي للأحداث يظهر بالشاشة الرئيسية أثناء التشغيل.
+  final List<LogEntry> activityLog = [];
+
+  /// تحذيرات ملفات المهام التالفة أثناء _loadJobs — تُسجَّل بعد تحميل السجل
+  /// حتى لا تُمسح بتحميل سجل المهمة النشطة (بند 1.7).
+  final List<String> _jobFileWarnings = [];
+
+  /// حالة الانتظار الحالية للعرض بالواجهة (سطر "الآن" + عدّاد).
+  String waitLabel = '';
+  DateTime? waitEndsAt;
+
+  /// توقف المهمة بسبب من قيود جوجل (حصة/حظر/فشل قائمة) — لا إلغاء ولا خطأ.
+  bool _haltedByGoogle = false;
+
+  /// مجاميع الكاش للمهمة (بند 7.1).
+  int freshCount = 0;
+  int cachedCount = 0;
+
+  /// يعزل النص الديناميكي (أسماء الشركات) بأقواس Unicode ليبقى ترتيب
+  /// السطر العربي-الإنجليزي سليماً على الشاشة.
+  String _iso(String s) => '\u2068' + s + '\u2069';
+
+  /// تشخيص فقط: نتائج الفحص العميق والتقرير — لا تُحفظ بملف المهمة.
+  int deepWithMail = 0;
+  int deepTotal = 0;
+  int peakRssMb = 0;
+  int deepMaxHtmlKb = 0;
+  double deepMaxSecs = 0;
+
+  /// سطر تشخيصي: استهلاك الذاكرة اللحظي (بند 1).
+  void _memLog(String phase) {
+    final mb = (ProcessInfo.currentRss / 1048576).round();
+    if (mb > peakRssMb) peakRssMb = mb;
+    _log('🧠 الذاكرة: ' + mb.toString() + ' MB', phase: phase);
+  }
+
+  /// تقرير تشخيصي: توزيع حالات الفحص.
+  String _scanStatusDebug(List<Lead> leads) {
+    var http = 0, deep = 0, err = 0, noSite = 0, social = 0;
+    for (final l in leads) {
+      switch (l.fetchStatus) {
+        case 'http':
+          http++;
+          break;
+        case 'deep':
+          deep++;
+          break;
+        case 'error':
+          err++;
+          break;
+        case 'no_website':
+          noSite++;
+          break;
+        case 'social_only':
+          social++;
+          break;
+      }
+    }
+    return 'scan_status: http=' +
+        http.toString() +
+        ' | deep=' +
+        deep.toString() +
+        ' | error=' +
+        err.toString() +
+        ' | no_website=' +
+        noSite.toString() +
+        ' | social_only=' +
+        social.toString();
+  }
+
+  /// تقرير تشخيصي: أسباب فشل فتح المواقع (scanNote لشركات error).
+  String _scanErrorsDebug(List<Lead> leads) {
+    final counts = <String, int>{};
+    for (final l in leads) {
+      if (l.fetchStatus != 'error') continue;
+      final k = l.scanNote.isEmpty ? 'غير محدد' : l.scanNote;
+      counts[k] = (counts[k] ?? 0) + 1;
+    }
+    if (counts.isEmpty) return '(لا يوجد)';
+    return counts.entries
+        .map((e) => e.key + '=' + e.value.toString())
+        .join(', ');
+  }
+
+  void _log(String msg,
+      {String phase = 'system',
+      String level = 'info',
+      List<String> chips = const []}) {
+    activityLog.add(LogEntry(DateTime.now(), phase, level, msg, chips));
+    if (activityLog.length > 300) {
+      activityLog.removeRange(0, activityLog.length - 300);
+    }
+    _logDirty = true;
+    _flushLog();
+    // تخميد التحديثات بالخلفية عبر _notify — لا إعادة بناء بكل سطر (بند 6.1).
+    _notify();
+  }
+
+  /// صفحة فيها روابط = صفحة ناجحة مهما كان شكل الخريطة.
+  SearchPage? _usable(SearchPage? p) {
+    if (p != null && p.status == 'no-feed' && p.count > 0) {
+      // CR-5: الحفاظ على stopReason وarticles عند الترقية إلى ok —
+      // سبب وقف التمرير محسوب ولا يُفقد من السجل.
+      return SearchPage('ok', p.linksJson, p.url, p.count,
+          stopReason: p.stopReason, articles: p.articles);
+    }
+    return p;
+  }
+
+  void _debug(String line) {
+    debugReport += line;
+    if (debugReport.length > 20000) {
+      debugReport = '... (تم قص أول جزء من التقرير)\n'
+          '${debugReport.substring(debugReport.length - 16000)}';
+    }
+  }
+
+  // -------------------------------------------------------------- helpers ----
+
+  double _ratingNum(Lead l) =>
+      double.tryParse(l.rating.replaceAll(',', '.')) ?? 0;
+
+  /// Text shown to the user for each page status.
+  String _pageStatusMessage(String st) {
+    switch (st) {
+      case 'init-error':
+        return 'تعذر تشغيل المتصفح المخفي — حدّث Android System WebView من متجر Play ثم أعد المحاولة';
+      case 'timeout':
+        return 'الشبكة بطيئة — صفحة البحث تجاوزت المهلة. جرّب اتصالاً أسرع أو أعد المحاولة';
+      case 'nav-error':
+        return 'فشل تحميل الصفحة (خطأ تنقل) — أعد المحاولة، وحدّث Android System WebView';
+      case 'page-error':
+        return 'جوجل/المتصفح أعادا خطأ تحميل للصفحة';
+      case 'load-error':
+      default:
+        return 'تعذر تحميل صفحة البحث — تأكد من الإنترنت';
+    }
+  }
+
+  /// Strips icons, emoji and the "Phone:" label Google puts in aria-labels.
+  ///
+  /// Google's aria-label for a phone is often `📞 +970 59 ...`. The private-use
+  /// block covers its icon font, and the symbol/pictograph blocks cover real
+  /// emoji, so both are removed before the number is kept.
+  String cleanPhone(String s) {
+    // Google's aria-label is "Phone: +966 ..." in English, but in Arabic it
+    // is "الهاتف: +966 ..." / "هاتف: ..." / "رقم الهاتف: ...", and the label
+    // is followed by the number with no space: the ":" test in stripLabel
+    // needs the space, so the Arabic label is removed first.
+    var v = normalizeDigits(s)
+        .replaceAll(RegExp(r'[\uE000-\uF8FF]'), '')
+        .replaceFirst(
+            RegExp(r'^\s*(?:رقم\s+)?(?:الهاتف|هاتف|الجوال|جوال|التليفون|تليفون)\s*[:：]\s*'),
+            '')
+        .trim();
+    v = stripLabel(v);
+    // امتداد الهاتف (مثل "ext 123") ليس جزءاً من الرقم (بند 6.4).
+    v = v.replaceFirst(
+        RegExp(r'\s*(?:ext|extension|تحويلة)\.?\s*\d+\s*$',
+            caseSensitive: false),
+        '');
+    return v.replaceAll(RegExp(r'[^\d+ ()-]'), '').trim();
+  }
+
+  String _cleanWeb(String s) {
+    var v = s.trim();
+    var scheme = 'https://';
+    if (v.startsWith('https://')) {
+      v = v.substring(8);
+    } else if (v.startsWith('http://')) {
+      scheme = 'http://';
+      v = v.substring(7);
+    }
+    v = v.split('?').first.split('#').first;
+    while (v.endsWith('/')) {
+      v = v.substring(0, v.length - 1);
+    }
+    if (v.isEmpty) return '';
+    return '$scheme$v';
+  }
+
+  String _cleanAddr(String s) {
+    final v = s
+        .replaceAll(RegExp(r'[\uE000-\uF8FF]'), '')
+        .replaceFirst(RegExp(r'^\s*(?:العنوان|عنوان)\s*[:：]\s*'), '')
+        .trim();
+    return stripLabel(v);
+  }
+
+  List<Lead> filter(String q) {
+    if (q.trim().isEmpty) return leads;
+    final k = q.trim().toLowerCase();
+    return leads
+        .where((l) =>
+            l.title.toLowerCase().contains(k) ||
+            l.emails.toLowerCase().contains(k) ||
+            l.category.toLowerCase().contains(k) ||
+            l.phone.toLowerCase().contains(k) ||
+            l.website.toLowerCase().contains(k) ||
+            l.address.toLowerCase().contains(k))
+        .toList();
+  }
+}
+), '').trim();
         _notify();
       }
       final ms = left.inMilliseconds < 1000 ? left.inMilliseconds + 1 : 1000;
