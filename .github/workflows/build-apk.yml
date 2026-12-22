@@ -211,22 +211,6 @@ jobs:
           done
           if grep -qE "^ *error •" analyze_out.txt; then exit 1; fi
 
-      - name: Unit tests
-        run: |
-          set +e
-          flutter test > test_out.txt 2>&1
-          code=$?
-          cat test_out.txt
-          grep -E "❌" test_out.txt | head -5 | while IFS= read -r line; do
-            echo "::error title=failing-test::$line"
-          done
-          grep -E "\[E\]|Expected:|Actual:|Which:" test_out.txt | head -30 | while IFS= read -r line; do
-            echo "::error title=test::$line"
-          done
-          summary=$(grep -E "All tests passed|tests passed" test_out.txt | tail -1)
-          echo "::notice title=test-summary::${summary:-no-summary-line}"
-          exit $code
-
       - name: Patch plugin ProGuard file (Gradle 9 compatibility)
         run: |
           for f in $(find /home/runner/.pub-cache/hosted/pub.dev -path "*flutter_inappwebview_android*/android/build.gradle" 2>/dev/null); do
@@ -340,6 +324,22 @@ jobs:
           done
           echo "::notice title=apk-check::verification done fail=$fail"
           exit $fail
+
+      - name: Unit tests
+        run: |
+          set +e
+          flutter test > test_out.txt 2>&1
+          code=$?
+          cat test_out.txt
+          grep -E "❌" test_out.txt | head -5 | while IFS= read -r line; do
+            echo "::error title=failing-test::$line"
+          done
+          grep -E "\[E\]|Expected:|Actual:|Which:" test_out.txt | head -30 | while IFS= read -r line; do
+            echo "::error title=test::$line"
+          done
+          summary=$(grep -E "All tests passed|tests passed" test_out.txt | tail -1)
+          echo "::notice title=test-summary::${summary:-no-summary-line}"
+          exit $code
 
       - name: Name the APK
         run: |
