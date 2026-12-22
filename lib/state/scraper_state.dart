@@ -279,12 +279,10 @@ class ScraperState extends ChangeNotifier {
   }
 
   /// للاختبار فقط (B5): تشغيل المؤقتات كما في التشغيل الحقيقي.
-  /// [pushDelay] تُقصَّر في الاختبارات حتى لا يعتمد الاختبار على ساعة الجدار.
   @visibleForTesting
-  void debugStartTimers(
-      {Duration pushDelay = const Duration(milliseconds: 1500)}) {
+  void debugStartTimers() {
     _startHeartbeat();
-    _schedulePush(pushDelay);
+    _schedulePush(const Duration(milliseconds: 1500));
   }
 
   /// للاختبار فقط (B5): هل ما زال هناك مؤقت نشط؟
