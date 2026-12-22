@@ -502,8 +502,15 @@ class ScraperState extends ChangeNotifier {
         // بند 1.4: سطر واحد عند أول فشل فقط، ولا يتكرر قبل نجاح جديد.
         if (!_pushFailLogged) {
           _pushFailLogged = true;
-          _log('🔔 تعذّر تحديث الإشعار: ' + r.error.toString(),
-              level: 'warn', phase: 'system');
+          // تنظيف السجل: الخدمة تبدأ لاحقاً بشكل طبيعي — ServiceNotStarted
+          // يُسجَّل info لا warn، ولا يُسجَّل إطلاقاً قبل بدء المهمة.
+          final err = r.error.toString();
+          final serviceNotStarted = err.contains('ServiceNotStarted');
+          if (running || !serviceNotStarted) {
+            _log('🔔 تعذّر تحديث الإشعار: ' + err,
+                level: serviceNotStarted ? 'info' : 'warn',
+                phase: 'system');
+          }
         }
         if (notificationState != 'denied') {
           notificationState = 'failed: ' + r.error.toString();
@@ -645,7 +652,8 @@ class ScraperState extends ChangeNotifier {
   Future<void> onAppResumed() async {
     final bg = _backgroundAt;
     _backgroundAt = null;
-    if (bg != null) {
+    if (bg != null && running) {
+      // تنظيف السجل: حدث دورة الحياة العادي لا يُسجَّل إلا أثناء مهمة جارية.
       _log('📱 رجع للمقدمة بعد ' + _fmtDur(DateTime.now().difference(bg)));
     }
     // عند العودة من الخلفية: تحديث فوري واحد للواجهة (بند 5).
@@ -665,6 +673,7 @@ class ScraperState extends ChangeNotifier {
   /// بند 11: سطر دورة الحياة عند الذهاب للخلفية.
   void onAppPaused() {
     _backgroundAt = DateTime.now();
+    if (!running) return; // تنظيف السجل: لا ضجيج خارج المهمة
     _log('📱 التطبيق راح للخلفية — المرحلة: ' +
         (phaseLabel.isEmpty ? '—' : phaseLabel));
   }
@@ -1808,7 +1817,7 @@ class ScraperState extends ChangeNotifier {
     if (running && id != activeJobId) return false;
     if (id == activeJobId && leads.isNotEmpty) return true;
     activeJobId = id;
-    await loadJob();
+    await loadJob(logForDoneJob: true);
     _notify();
     return true;
   }
@@ -2092,7 +2101,7 @@ class ScraperState extends ChangeNotifier {
     return _saveJob(phase, index);
   }
 
-  Future<void> loadJob() async {
+  Future<void> loadJob({bool logForDoneJob = false}) async {
     try {
       final id = activeJobId; // التقاط قبل أي await (بند 1.3)
       if (id.isEmpty) {
@@ -2130,7 +2139,14 @@ class ScraperState extends ChangeNotifier {
         for (final item in list) {
           leads.add(Lead.fromJson(Map<String, dynamic>.from(item as Map)));
         }
-        await _loadJobLog();
+        // تنظيف السجل: السجل يبدأ فاضياً — لا يُحمَّل سجل جلسة سابقة
+        // لمهمة منتهية إلا بفتح صريح من المستخدم (سجل المهمة).
+        if (jobPhase == 'done' && !logForDoneJob) {
+          activityLog.clear();
+          _logDirty = false;
+        } else {
+          await _loadJobLog();
+        }
         status = canResume
             ? 'مهمة غير مكتملة (${leads.length} نتيجة) — اضغط استئناف'
             : 'تم استرجاع ${leads.length} نتيجة محفوظة';
