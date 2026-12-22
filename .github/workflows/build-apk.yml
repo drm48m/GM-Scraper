@@ -117,20 +117,20 @@ jobs:
             *) KP="$GM_SCRAPER_KEYSTORE_PASSWORD" ;;
           esac
 
-          # 4) write android/key.properties (android/ is generated, never committed)
+          # 4) publish values as Gradle PROJECT PROPERTIES (android/ is generated, never committed).
+          #    The build script then reads them with rootProject.findProperty — no file parsing in Kotlin.
           {
-            echo "storeFile=$KS"
-            echo "storePassword=$GM_SCRAPER_KEYSTORE_PASSWORD"
-            echo "keyAlias=$REAL_ALIAS"
-            echo "keyPassword=$KP"
-          } > android/key.properties
+            echo "gm.storeFile=$KS"
+            echo "gm.storePassword=$GM_SCRAPER_KEYSTORE_PASSWORD"
+            echo "gm.keyAlias=$REAL_ALIAS"
+            echo "gm.keyPassword=$KP"
+          } >> android/gradle.properties
 
           # 5) inject into the REAL build script (Kotlin DSL .kts preferred, else Groovy).
-          #    Never create an ORPHAN android/app/build.gradle next to build.gradle.kts —
+          #    Never create an ORPHAN android/app/build.gradle next to build.gradle.kts:
           #    the Flutter tool then reads the orphan and fails with
           #    "Your app is using an unsupported Gradle project" (root cause, Runs #150-#157).
           echo "::notice title=signing::android/app contains: $(ls android/app | tr '\n' ' ')"
-          echo "::notice title=signing::gradle.properties: $( (grep -E 'builtInKotlin|newDsl' android/gradle.properties 2>/dev/null || true) | tr '\n' ' ')"
           GROOVY=android/app/build.gradle
           KTS=android/app/build.gradle.kts
           if [ -f "$KTS" ]; then
@@ -139,25 +139,21 @@ jobs:
               cat >> "$G" <<'GM_KTS_SIGNING'
 
           // ===== GM-Scraper release signing (injected by CI) =====
-          val gmKeyPropsFile = rootProject.file("key.properties")
-          val gmKeyProps = java.util.Properties().apply {
-              if (gmKeyPropsFile.exists()) gmKeyPropsFile.inputStream().use { load(it) }
-          }
-
-          android {
-              signingConfigs {
-                  maybeCreate("release").apply {
-                      if (gmKeyPropsFile.exists()) {
-                          storeFile = rootProject.file(gmKeyProps.getProperty("storeFile"))
-                          storePassword = gmKeyProps.getProperty("storePassword")
-                          keyAlias = gmKeyProps.getProperty("keyAlias")
-                          keyPassword = gmKeyProps.getProperty("keyPassword")
+          val gmStoreFile = rootProject.findProperty("gm.storeFile") as String?
+          if (gmStoreFile != null) {
+              android {
+                  signingConfigs {
+                      create("release") {
+                          storeFile = rootProject.file(gmStoreFile!!)
+                          storePassword = rootProject.findProperty("gm.storePassword") as String?
+                          keyAlias = rootProject.findProperty("gm.keyAlias") as String?
+                          keyPassword = rootProject.findProperty("gm.keyPassword") as String?
                       }
                   }
-              }
-              buildTypes {
-                  getByName("release") {
-                      signingConfig = signingConfigs.getByName("release")
+                  buildTypes {
+                      getByName("release") {
+                          signingConfig = signingConfigs.getByName("release")
+                      }
                   }
               }
           }
@@ -170,26 +166,21 @@ jobs:
               cat >> "$G" <<'GM_GROOVY_SIGNING'
 
           // ===== GM-Scraper release signing (injected by CI) =====
-          def keystoreProperties = new Properties()
-          def keystorePropertiesFile = rootProject.file('key.properties')
-          if (keystorePropertiesFile.exists()) {
-              keystoreProperties.load(new FileInputStream(keystorePropertiesFile))
-          }
-
-          android {
-              signingConfigs {
-                  release {
-                      if (keystorePropertiesFile.exists()) {
-                          storeFile file(keystoreProperties['storeFile'])
-                          storePassword keystoreProperties['storePassword']
-                          keyAlias keystoreProperties['keyAlias']
-                          keyPassword keystoreProperties['keyPassword']
+          def gmStoreFile = rootProject.findProperty('gm.storeFile')
+          if (gmStoreFile != null) {
+              android {
+                  signingConfigs {
+                      release {
+                          storeFile file(gmStoreFile)
+                          storePassword rootProject.findProperty('gm.storePassword')
+                          keyAlias rootProject.findProperty('gm.keyAlias')
+                          keyPassword rootProject.findProperty('gm.keyPassword')
                       }
                   }
-              }
-              buildTypes {
-                  release {
-                      signingConfig signingConfigs.release
+                  buildTypes {
+                      release {
+                          signingConfig signingConfigs.release
+                      }
                   }
               }
           }
