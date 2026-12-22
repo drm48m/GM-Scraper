@@ -211,28 +211,33 @@ jobs:
           set -uo pipefail
           LOG_DIR="$RUNNER_TEMP/build-logs"
           mkdir -p "$LOG_DIR"
+          echo "::notice title=build-diag::flutter=$(command -v flutter || echo MISSING) pwd=$(pwd)"
+          code=0
+          flutter --version > "$LOG_DIR/ver.log" 2>&1 || code=$?
+          echo "::notice title=build-diag::flutter --version exit=$code :: $(head -2 "$LOG_DIR/ver.log" | tr '\n' '~')"
           ok=0
           for i in 1 2 3 4 5; do
             echo "Build attempt: $i"
-            if flutter build apk --release 2>&1 | tee "$LOG_DIR/attempt-$i.log"; then
+            code=0
+            flutter build apk --release > "$LOG_DIR/attempt-$i.log" 2>&1 || code=$?
+            echo "::notice title=build-diag::attempt $i exit=$code bytes=$(wc -c < "$LOG_DIR/attempt-$i.log")"
+            if [ "$code" = "0" ]; then
               ok=1
               touch BUILD_OK
               break
             fi
-            echo "Attempt failed, waiting before retry..."
-            sleep 30
+            [ "$i" = "5" ] || sleep 30
           done
           if [ "$ok" != "1" ]; then
             echo "::error title=build::flutter build apk --release failed after 5 attempts"
-            grep -hnE "error:|FAILURE:|What went wrong|Exception|OutOfMemory|Could not|Error:" "$LOG_DIR"/attempt-*.log | tail -25 | while IFS= read -r line; do
+            echo "::error title=build-tail::$(tail -c 1400 "$LOG_DIR/attempt-5.log" | tr '\n' '~' | cut -c1-1400)"
+            echo "::error title=build-head::$(head -c 800 "$LOG_DIR/attempt-5.log" | tr '\n' '~' | cut -c1-800)"
+            grep -inE "error|fail|exception|could not|denied|not found|killed|invalid" "$LOG_DIR/attempt-5.log" | tail -15 | while IFS= read -r line; do
               echo "::error title=build-detail::$line"
             done
-            echo "=== tail of last attempt ==="
-            tail -40 "$LOG_DIR/attempt-5.log"
             exit 1
           fi
-          test -f BUILD_OK
-      - name: Verify APK signature
+          test -f BUILD_OK      - name: Verify APK signature
         run: |
           APK=build/app/outputs/flutter-apk/app-release.apk
           SDK="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
