@@ -1565,7 +1565,11 @@ class ScraperState extends ChangeNotifier {
           .map((e) => int.tryParse(e) ?? 0)
           .where((t) => now - t <= 3600000)
           .toList();
-    } catch (_) {}
+    } catch (e) {
+      // CR-6: فشل قراءة سجل الحصص يُسجَّل ولا يُبتلع.
+      _log('تحذير: فشل قراءة سجل الحصص: ' + e.toString(),
+          level: 'warn', phase: 'system');
+    }
   }
 
   // ---------------------------------------------------------------- cache ----
@@ -1818,7 +1822,11 @@ class ScraperState extends ChangeNotifier {
         lastAbnormalExit = at.isEmpty ? 'none' : at;
       }
       await prefs.setBool('run_active', false);
-    } catch (_) {}
+    } catch (e) {
+      // CR-6: فشل قراءة/كتابة علامة run_active يُسجَّل.
+      _log('تحذير: فشل علامة الإغلاق غير الطبيعي: ' + e.toString(),
+          level: 'warn', phase: 'system');
+    }
   }
 
   Future<void> resumeJob([String? id]) async {
@@ -1911,13 +1919,21 @@ class ScraperState extends ChangeNotifier {
       try {
         final dir = await _jobsDir();
         await writeJobFile(dir, jobId, snapshot);
-      } catch (_) {}
+      } catch (e) {
+        // CR-6: فشل حفظ المهمة يُسجَّل ولا يُبتلع.
+        _log('تحذير: فشل حفظ المهمة ' + jobId + ': ' + e.toString(),
+            level: 'warn', phase: 'system');
+      }
       // علامة الجريان + المرحلة للإغلاق غير الطبيعي (بند 11).
       try {
         final prefs = await SharedPreferences.getInstance();
         await prefs.setString('run_phase', phase);
         await prefs.setString('run_at', DateTime.now().toIso8601String());
-      } catch (_) {}
+      } catch (e) {
+        // CR-6: فشل كتابة علامة الإغلاق غير الطبيعي يُسجَّل.
+        _log('تحذير: فشل حفظ علامة الجريان: ' + e.toString(),
+            level: 'warn', phase: 'system');
+      }
     });
     if (prevPhase != phase) {
       _flushLog(force: true);
@@ -2024,7 +2040,12 @@ class ScraperState extends ChangeNotifier {
           jsonEncode(activityLog.map((e) => e.toJson()).toList()),
           flush: true);
       await tmp.rename(f.path);
-    } catch (_) {}
+    } catch (e) {
+      // CR-6: لا ابتلاع صامت — تحذير واحد بالسجل (المهلة 5 ثوانٍ تقطع
+      // أي تسلسل متكرر لأن _lastLogWriteAt يُحدَّث قبل الكتابة).
+      _log('تحذير: فشل حفظ السجل: ' + e.toString(),
+          level: 'warn', phase: 'system');
+    }
   }
 
   /// Keeps the diagnostics report readable: HTML dumps from `probe()` are
@@ -2130,7 +2151,10 @@ class ScraperState extends ChangeNotifier {
   /// صفحة فيها روابط = صفحة ناجحة مهما كان شكل الخريطة.
   SearchPage? _usable(SearchPage? p) {
     if (p != null && p.status == 'no-feed' && p.count > 0) {
-      return SearchPage('ok', p.linksJson, p.url, p.count);
+      // CR-5: الحفاظ على stopReason وarticles عند الترقية إلى ok —
+      // سبب وقف التمرير محسوب ولا يُفقد من السجل.
+      return SearchPage('ok', p.linksJson, p.url, p.count,
+          stopReason: p.stopReason, articles: p.articles);
     }
     return p;
   }
