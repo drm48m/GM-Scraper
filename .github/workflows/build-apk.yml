@@ -92,14 +92,43 @@ jobs:
           GM_SCRAPER_KEY_PASSWORD: ${{ secrets.GM_SCRAPER_KEY_PASSWORD }}
         run: |
           set -euo pipefail
+
+          # 1) decode the keystore (outside the repo)
           KS="$RUNNER_TEMP/gm-scraper-release.jks"
           echo "$GM_SCRAPER_KEYSTORE_BASE64" | base64 -d > "$KS"
+          [ -s "$KS" ] || { echo "::error title=signing::keystore is empty after base64 -d (GM_SCRAPER_KEYSTORE_BASE64 corrupt?)"; exit 1; }
+
+          # 2) verify keystore + discover the REAL alias and keystore type
+          if ! KT_OUT=$(keytool -list -v -keystore "$KS" -storepass "$GM_SCRAPER_KEYSTORE_PASSWORD" 2>&1); then
+            echo "::error title=signing::keystore NOT readable with GM_SCRAPER_KEYSTORE_PASSWORD (wrong store password or corrupt base64)"
+            echo "$KT_OUT" | tail -5
+            exit 1
+          fi
+          REAL_ALIAS=$(echo "$KT_OUT" | grep 'Alias name:' | head -1 | awk '{print $3}')
+          KS_TYPE=$(echo "$KT_OUT" | grep 'Keystore type:' | head -1 | awk '{print $3}')
+          echo "::notice title=signing::keystore OK — type=$KS_TYPE alias=$REAL_ALIAS"
+          if [ "$REAL_ALIAS" != "$GM_SCRAPER_KEY_ALIAS" ]; then
+            echo "::warning title=signing::alias mismatch: secret says '$GM_SCRAPER_KEY_ALIAS' but keystore has '$REAL_ALIAS' — using the keystore alias (was breaking packageRelease)"
+          fi
+
+          # 3) key password: PKCS12 entries are protected by the STORE password
+          case "$KS_TYPE" in
+            JKS|jks) KP="$GM_SCRAPER_KEY_PASSWORD" ;;
+            *) KP="$GM_SCRAPER_KEYSTORE_PASSWORD" ;;
+          esac
+          if [ "$KP" != "$GM_SCRAPER_KEY_PASSWORD" ]; then
+            echo "::warning title=signing::PKCS12: distinct key password is ignored at generation — using store password for keyPassword (was breaking packageRelease)"
+          fi
+
+          # 4) write android/key.properties (android/ is generated, never committed)
           {
             echo "storeFile=$KS"
             echo "storePassword=$GM_SCRAPER_KEYSTORE_PASSWORD"
-            echo "keyAlias=$GM_SCRAPER_KEY_ALIAS"
-            echo "keyPassword=$GM_SCRAPER_KEY_PASSWORD"
+            echo "keyAlias=$REAL_ALIAS"
+            echo "keyPassword=$KP"
           } > android/key.properties
+
+          # 5) inject the Gradle signing block (idempotent)
           G=android/app/build.gradle
           if ! grep -q "GM-Scraper release signing" "$G"; then
             cat >> "$G" <<'GRADLE_SIGNING'
@@ -130,9 +159,7 @@ jobs:
           }
           GRADLE_SIGNING
           fi
-          grep -q "signingConfig signingConfigs.release" "$G" || { echo "::error::signing NOT applied"; exit 1; }
-
-      - name: Install dependencies
+          grep -q "signingConfig signingConfigs.release" "$G" || { echo "::error::signing NOT applied"; exit 1; }      - name: Install dependencies
         run: flutter pub get
 
       - name: Analyze (errors fail the build; infos and warnings do not)
@@ -180,25 +207,37 @@ jobs:
 
       - name: Build APK (with retry)
         run: |
+          set -uo pipefail
+          LOG_DIR="$RUNNER_TEMP/build-logs"
+          mkdir -p "$LOG_DIR"
+          ok=0
           for i in 1 2 3 4 5; do
             echo "Build attempt: $i"
-            if flutter build apk --release; then
+            if flutter build apk --release 2>&1 | tee "$LOG_DIR/attempt-$i.log"; then
+              ok=1
               touch BUILD_OK
               break
             fi
             echo "Attempt failed, waiting before retry..."
             sleep 30
           done
-          test -f BUILD_OK
-
-      - name: Verify APK signature
+          if [ "$ok" != "1" ]; then
+            echo "::error title=build::flutter build apk --release failed after 5 attempts"
+            grep -hnE "error:|FAILURE:|What went wrong|Exception|OutOfMemory|Could not|Error:" "$LOG_DIR"/attempt-*.log | tail -25 | while IFS= read -r line; do
+              echo "::error title=build-detail::$line"
+            done
+            echo "=== tail of last attempt ==="
+            tail -40 "$LOG_DIR/attempt-5.log"
+            exit 1
+          fi
+          test -f BUILD_OK      - name: Verify APK signature
         run: |
           APK=build/app/outputs/flutter-apk/app-release.apk
           SDK="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
           APKSIGNER=$(find "$SDK/build-tools" -name apksigner 2>/dev/null | sort -V | tail -1)
-          "$APKSIGNER" verify --print-certs "$APK"
-
-      - name: Verify APK manifest (service + permissions)
+          "$APKSIGNER" verify --print-certs "$APK" | tee apk_certs.txt
+          FP=$(grep 'SHA-256 digest' apk_certs.txt | head -1 | awk '{print $NF}')
+          echo "::notice title=signing::cert SHA-256: $FP"      - name: Verify APK manifest (service + permissions)
         run: |
           APK=build/app/outputs/flutter-apk/app-release.apk
           SDK="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
