@@ -1,0 +1,7 @@
+# Release signing artifacts — NEVER commit
+key.properties
+*.jks
+*.keystore
+*.b64
+build/
+.dart_tool/

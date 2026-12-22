@@ -84,6 +84,54 @@ jobs:
           grep -q 'com.pravera.flutter_foreground_task.service.ForegroundService' "$M" || { echo "ERROR: foreground service missing from manifest"; exit 1; }
           cat "$M"
 
+      - name: Configure release signing
+        env:
+          GM_SCRAPER_KEYSTORE_BASE64: ${{ secrets.GM_SCRAPER_KEYSTORE_BASE64 }}
+          GM_SCRAPER_KEYSTORE_PASSWORD: ${{ secrets.GM_SCRAPER_KEYSTORE_PASSWORD }}
+          GM_SCRAPER_KEY_ALIAS: ${{ secrets.GM_SCRAPER_KEY_ALIAS }}
+          GM_SCRAPER_KEY_PASSWORD: ${{ secrets.GM_SCRAPER_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          KS="$RUNNER_TEMP/gm-scraper-release.jks"
+          echo "$GM_SCRAPER_KEYSTORE_BASE64" | base64 -d > "$KS"
+          {
+            echo "storeFile=$KS"
+            echo "storePassword=$GM_SCRAPER_KEYSTORE_PASSWORD"
+            echo "keyAlias=$GM_SCRAPER_KEY_ALIAS"
+            echo "keyPassword=$GM_SCRAPER_KEY_PASSWORD"
+          } > android/key.properties
+          G=android/app/build.gradle
+          if ! grep -q "GM-Scraper release signing" "$G"; then
+            cat >> "$G" <<'GRADLE_SIGNING'
+
+          // ===== GM-Scraper release signing (injected by CI) =====
+          def keystoreProperties = new Properties()
+          def keystorePropertiesFile = rootProject.file('key.properties')
+          if (keystorePropertiesFile.exists()) {
+              keystoreProperties.load(new FileInputStream(keystorePropertiesFile))
+          }
+
+          android {
+              signingConfigs {
+                  release {
+                      if (keystorePropertiesFile.exists()) {
+                          storeFile file(keystoreProperties['storeFile'])
+                          storePassword keystoreProperties['storePassword']
+                          keyAlias keystoreProperties['keyAlias']
+                          keyPassword keystoreProperties['keyPassword']
+                      }
+                  }
+              }
+              buildTypes {
+                  release {
+                      signingConfig signingConfigs.release
+                  }
+              }
+          }
+          GRADLE_SIGNING
+          fi
+          grep -q "signingConfig signingConfigs.release" "$G" || { echo "::error::signing NOT applied"; exit 1; }
+
       - name: Install dependencies
         run: flutter pub get
 
@@ -139,6 +187,13 @@ jobs:
             sleep 30
           done
           test -f BUILD_OK
+
+      - name: Verify APK signature
+        run: |
+          APK=build/app/outputs/flutter-apk/app-release.apk
+          SDK="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          APKSIGNER=$(find "$SDK/build-tools" -name apksigner 2>/dev/null | sort -V | tail -1)
+          "$APKSIGNER" verify --print-certs "$APK"
 
       - name: Verify APK manifest (service + permissions)
         run: |
