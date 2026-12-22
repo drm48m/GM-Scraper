@@ -19,7 +19,54 @@ import '../scraper/site_scanner.dart';
 import 'place_cache.dart';
 
 /// إصدار التطبيق — يظهر بالتقرير والشاشة الرئيسية。
-const String kAppVersion = '1.6.1';
+const String kAppVersion = '1.6.2';
+
+/// ثوابت التقدير (بند 3.1) — مكان واحد.
+const double kEstDetailSecs = 18;
+const double kEstSiteSecs = 1.3;
+const double kEstDeepSecs = 20;
+const int kHourlyPages = 40;
+
+/// نطاق تقدير الوقت (بند 3.2): low ≤ high دائماً.
+class Estimate {
+  final Duration low;
+  final Duration high;
+  const Estimate(this.low, this.high);
+}
+
+/// وقت جاهزية الاستئناف بعد حصة التفاصيل (بند 2.3).
+/// [detailTimes] بالمللي ثانية — نفس وحدة _recordDetail.
+DateTime resumeAtFrom(List<int> detailTimes) =>
+    DateTime.fromMillisecondsSinceEpoch(
+        (detailTimes.isEmpty ? 0 : detailTimes.reduce((a, b) => a > b ? a : b)) +
+            60 * 60 * 1000);
+
+/// تقدير الوقت المتبقي (بند 3.2) — دالة نقية قابلة للاختبار.
+/// ترجع null قبل معرفة عدد الشركات ([leadsCount] ≤ 0).
+/// القيم المعايَرة ([detailSecs] و[siteSecs] و[deepSecs]) تُمرَّر من
+/// المتوسط المتحرك بعد 5 عينات، وإلا تُستخدم الثوابت.
+Estimate? estimateRemaining({
+  required int leadsCount,
+  int detailRemaining = 0,
+  int siteRemaining = 0,
+  int deepRemaining = 0,
+  double detailSecs = kEstDetailSecs,
+  double siteSecs = kEstSiteSecs,
+  double deepSecs = kEstDeepSecs,
+  int hourlyPages = kHourlyPages,
+}) {
+  if (leadsCount <= 0) return null;
+  final pages = hourlyPages <= 0 ? 1 : hourlyPages;
+  // انتظار الحصة: كل 40 صفحة تفاصيل ≈ 60 دقيقة انتظار (بند 3.2).
+  final totalSecs = detailRemaining * detailSecs +
+      (detailRemaining / pages) * 60 * 60 +
+      siteRemaining * siteSecs +
+      deepRemaining * deepSecs;
+  return Estimate(
+    Duration(milliseconds: (totalSecs * 0.7 * 1000).round()),
+    Duration(milliseconds: (totalSecs * 1.3 * 1000).round()),
+  );
+}
 
 /// الحد الأقصى للمهام المحفوظة (المنتهية وغير المكتملة معاً) — كل مهمة
 /// بتخزّن نتائجها كاملة بملف. لا يُحذف أي مهمة تلقائياً أبداً — المستخدم
@@ -207,6 +254,9 @@ class ScraperState extends ChangeNotifier {
   int _blockStrikes = 0;
   int _probesLeft = 3;
   bool _halted = false;
+
+  /// توقفت المهمة لبلوغ حصة التفاصيل (بند 2.3) — لا يُخلط مع الحظر.
+  bool _quotaStopped = false;
   bool _serviceHeld = false;
   Future<void> _saveChain = Future.value();
   DateTime _lastSaveAt = DateTime.fromMillisecondsSinceEpoch(0);
@@ -419,6 +469,12 @@ class ScraperState extends ChangeNotifier {
   /// إشعار الخدمة الأمامية (بند 10): العنوان نسبة والنص حالة + عدّاد إيميلات.
   /// التحديث فقط عند التغيّر وبحد أقصى كل ثانيتين — الحالة النهائية دائماً.
   Future<void> _pushNotification({String extra = ''}) async {
+    // بند 3.4: "باقي ≈ N د" بالإشعار — بعد المعايرة فقط.
+    if (extra.isEmpty && calibrated) {
+      final est = estimateNow;
+      final mins = est == null ? 0 : est.low.inMinutes;
+      if (mins > 0) extra = 'باقي ≈ ' + mins.toString() + ' د';
+    }
     final title = _pushTitle();
     final text = _pushBody(extra: extra);
     final isFinal = !running;
@@ -683,6 +739,7 @@ class ScraperState extends ChangeNotifier {
     running = true;
     cancelled = false;
     _halted = false;
+    _quotaStopped = false;
     lastError = null;
     _googlePages = 0;
     _blockStrikes = 0;
@@ -1004,6 +1061,13 @@ class ScraperState extends ChangeNotifier {
       }
       if (page == null) break;
 
+      // بند 1.3: "جوجل فهمتها كـ" — أول منطقة ناجحة فقط.
+      final meta = jobById(activeJobId);
+      if (meta != null && meta.googleInterpretedAs.isEmpty && page.count > 0) {
+        final t = await browser.currentTitle();
+        meta.googleInterpretedAs = extractInterpretedAs(t);
+      }
+
       lastPageType = page.status;
       if ((page.status == 'no-feed' || page.status == 'no-data') &&
           settings.debugMode &&
@@ -1185,6 +1249,7 @@ class ScraperState extends ChangeNotifier {
       if (!_detailQuotaOk()) {
         _halted = true;
       _haltedByGoogle = true;
+        _quotaStopped = true; // بند 2.3: توقف لحد الحصة — قابل للاستئناف
         break;
       }
       final l = leads[i];
@@ -1197,7 +1262,11 @@ class ScraperState extends ChangeNotifier {
       var attempts = 0;
       while (!cancelled && attempts < 3) {
         attempts++;
+        final sw = Stopwatch()..start();
         d = await browser.placeDetails(l.mapsUrl);
+        sw.stop();
+        // بند 3.3: معايرة زمن التفاصيل (عينة لكل شركة).
+        _sampleTime(_detailSecSamples, sw.elapsedMilliseconds / 1000.0);
         // كل صفحة تفاصيل حُمّلت تُحسب بالحصة حتى لو تعذّر قراءتها —
         // كانت طلباً فعلياً لجوجل، وهذا ما تحميه الحصة (بند 6.3).
         _recordDetail();
@@ -1326,7 +1395,11 @@ class ScraperState extends ChangeNotifier {
         if (next >= todo.length) return;
         final l = leads[todo[next++]];
         try {
+          final sw = Stopwatch()..start();
           await scanner.scan(l, withSocials: settings.withSocials);
+          sw.stop();
+          // بند 3.3: معايرة زمن فحص المواقع.
+          _sampleTime(_siteSecSamples, sw.elapsedMilliseconds / 1000.0);
         } catch (_) {
           l.fetchStatus = 'error';
         }
@@ -1390,6 +1463,8 @@ class ScraperState extends ChangeNotifier {
         } catch (_) {}
         sw.stop();
         final secs = sw.elapsedMilliseconds / 1000.0;
+        // بند 3.3: معايرة زمن الفحص العميق.
+        _sampleTime(_deepSecSamples, secs);
         if (secs > deepMaxSecs) deepMaxSecs = secs;
         final kb = html == null ? 0 : html.length ~/ 1024;
         if (kb > deepMaxHtmlKb) deepMaxHtmlKb = kb;
@@ -1557,6 +1632,49 @@ class ScraperState extends ChangeNotifier {
     }).catchError((_) {});
   }
 
+  // --- معايرة التقدير (بند 3.3) — بالذاكرة فقط ---
+  final List<double> _detailSecSamples = <double>[];
+  final List<double> _siteSecSamples = <double>[];
+  final List<double> _deepSecSamples = <double>[];
+
+  void _sampleTime(List<double> bucket, double secs) {
+    if (secs <= 0) return;
+    bucket.add(secs);
+    if (bucket.length > 20) bucket.removeAt(0);
+  }
+
+  static double _avg(List<double> s) =>
+      s.isEmpty ? 0 : s.reduce((a, b) => a + b) / s.length;
+
+  /// "بعد المعايرة فقط" (بند 3.4): 5 عينات على الأقل في أي قناعة.
+  bool get calibrated =>
+      _detailSecSamples.length >= 5 ||
+      _siteSecSamples.length >= 5 ||
+      _deepSecSamples.length >= 5;
+
+  /// تقدير الوقت المتبقي للواجهة (بند 3.4) — null قبل معرفة الشركات.
+  Estimate? get estimateNow {
+    final detailRemaining = leads
+        .where((l) => !l.detailsDone && l.mapsUrl.isNotEmpty)
+        .length;
+    final siteRemaining =
+        leads.where((l) => l.website.isNotEmpty && l.fetchStatus.isEmpty).length;
+    final deepRemaining =
+        leads.where((l) => l.emails.isEmpty && l.website.isNotEmpty).length;
+    return estimateRemaining(
+      leadsCount: leads.length,
+      detailRemaining: detailRemaining,
+      siteRemaining: siteRemaining,
+      deepRemaining: deepRemaining,
+      detailSecs: _detailSecSamples.length >= 5 ? _avg(_detailSecSamples) : kEstDetailSecs,
+      siteSecs: _siteSecSamples.length >= 5 ? _avg(_siteSecSamples) : kEstSiteSecs,
+      deepSecs: _deepSecSamples.length >= 5 ? _avg(_deepSecSamples) : kEstDeepSecs,
+    );
+  }
+
+  /// وقت جاهزية الاستئناف بعد الحصة — للواجهة (بند 2.3).
+  DateTime get quotaResumeAt => resumeAtFrom(_detailTimes);
+
   Future<void> _loadDetailTimes() async {
     try {
       final p = await SharedPreferences.getInstance();
@@ -1673,7 +1791,14 @@ class ScraperState extends ChangeNotifier {
     activityLog.clear();
     lastError = null;
     lastPageType = '';
-    jobs.insert(0, JobMeta(id: id, query: query, city: city, grid: grid));
+    jobs.insert(
+        0,
+        JobMeta(
+            id: id,
+            query: query,
+            city: city,
+            grid: grid,
+            areasTotal: grid < 1 ? 1 : grid * grid));
     await _saveJob('search', 0);
     return true;
   }
@@ -1895,6 +2020,16 @@ class ScraperState extends ChangeNotifier {
       meta.freshCount = freshCount;
       meta.cachedCount = cachedCount;
       meta.updatedAt = now;
+      // بند 1.2: حقول البطاقة — النطاق والتقدم وسبب التوقف.
+      meta.areasTotal = jobGrid < 1 ? 1 : jobGrid * jobGrid;
+      meta.areasDone = phase == 'search' ? index : meta.areasTotal;
+      meta.stopReason = cancelled
+          ? 'cancelled'
+          : (_quotaStopped
+              ? 'quota'
+              : (_haltedByGoogle
+                  ? 'blocked'
+                  : (lastError != null ? 'error' : '')));
     }
     // التقاط المعرّف قبل أي await — الكتابة للمعرّف الملتقَط لا لحقل
     // activeJobId الذي قد يتغير بين البناء والكتابة (بند 1.1).
@@ -1911,6 +2046,10 @@ class ScraperState extends ChangeNotifier {
       'createdAt': meta?.createdAt.toIso8601String() ?? now.toIso8601String(),
       'updatedAt': now.toIso8601String(),
       'cancelled': meta?.cancelled ?? false,
+      'googleInterpretedAs': meta?.googleInterpretedAs ?? '',
+      'stopReason': meta?.stopReason ?? '',
+      'areasDone': meta?.areasDone ?? 0,
+      'areasTotal': meta?.areasTotal ?? (jobGrid < 1 ? 1 : jobGrid * jobGrid),
       'leads': leads.map((l) => l.toJson()).toList(),
     });
     _saveChain = _saveChain.then((_) async {
@@ -1975,6 +2114,17 @@ class ScraperState extends ChangeNotifier {
         jobIndex = (data['index'] is int) ? data['index'] as int : 0;
         freshCount = (data['freshCount'] is int) ? data['freshCount'] as int : 0;
         cachedCount = (data['cachedCount'] is int) ? data['cachedCount'] as int : 0;
+        // بند 1.2: حقول البطاقة — الملفات القديمة بدونها = افتراضي.
+        final meta = jobById(id);
+        if (meta != null) {
+          meta.googleInterpretedAs =
+              (data['googleInterpretedAs'] ?? '').toString();
+          meta.stopReason = (data['stopReason'] ?? '').toString();
+          meta.areasDone = (data['areasDone'] is int) ? data['areasDone'] as int : 0;
+          meta.areasTotal = (data['areasTotal'] is int)
+              ? data['areasTotal'] as int
+              : (jobGrid < 1 ? 1 : jobGrid * jobGrid);
+        }
         leads.clear();
         final list = (data['leads'] ?? []) as List<dynamic>;
         for (final item in list) {

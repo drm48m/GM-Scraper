@@ -126,12 +126,28 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     }
   }
 
+  /// وقت نسبي (بند 1.4): الآن / قبل N د / قبل N س / اليوم H:MM ص/م /
+  /// أمس H:MM ص/م / وإلا D/M.
   String _relTime(DateTime t) {
-    final d = DateTime.now().difference(t);
+    final now = DateTime.now();
+    final d = now.difference(t);
     if (d.inMinutes < 1) return 'الآن';
     if (d.inMinutes < 60) return 'قبل ' + d.inMinutes.toString() + ' د';
     if (d.inHours < 24) return 'قبل ' + d.inHours.toString() + ' س';
-    return 'قبل ' + d.inDays.toString() + ' يوم';
+    if (_sameDay(t, now)) return 'اليوم ' + _clock12(t);
+    final yesterday = DateTime(now.year, now.month, now.day - 1);
+    if (_sameDay(t, yesterday)) return 'أمس ' + _clock12(t);
+    return t.day.toString() + '/' + t.month.toString();
+  }
+
+  bool _sameDay(DateTime a, DateTime b) =>
+      a.year == b.year && a.month == b.month && a.day == b.day;
+
+  String _clock12(DateTime t) {
+    final h24 = t.hour;
+    final h = h24 % 12 == 0 ? 12 : h24 % 12;
+    final mm = t.minute.toString().padLeft(2, '0');
+    return h.toString() + ':' + mm + ' ' + (h24 < 12 ? 'ص' : 'م');
   }
 
   String _phaseAr(String p) {
@@ -168,6 +184,99 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       ),
     );
     if (ok == true) await state.deleteJob(job.id);
+  }
+
+  /// بند 2.1: حوار إلغاء المهمة من زر X.
+  Future<void> _confirmCancel(ScraperState state, JobMeta job) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('إلغاء المهمة؟'),
+        content: Text('ما رح تقدر تستأنف هذه المهمة، والنتائج المحفوظة (' +
+            job.totalLeads.toString() +
+            ') بتضل محفوظة.'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('لا'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('نعم، ألغِ'),
+          ),
+        ],
+      ),
+    );
+    if (ok == true) await state.cancelJob(job.id);
+  }
+
+  /// بند 2.3: حالة التوقف — عدّاد للحصة، أو ✓ جاهز، أو نص فقط.
+  List<Widget> _stopWidgets(ScraperState state, JobMeta job) {
+    final sr = job.stopReason;
+    if (sr.isEmpty || job.phase == 'done') return const [];
+    if (sr == 'quota') {
+      final resumeAt = state.quotaResumeAt;
+      if (DateTime.now().isBefore(resumeAt)) {
+        return [
+          Align(
+            alignment: AlignmentDirectional.bottomEnd,
+            child: _CountdownText(target: resumeAt),
+          ),
+        ];
+      }
+      return [
+        Row(children: const [
+          Icon(Icons.check_circle, color: Colors.green, size: 16),
+          SizedBox(width: 4),
+          Text('جاهز للاستئناف', style: TextStyle(color: Colors.green)),
+        ]),
+      ];
+    }
+    return [
+      Text(_stopAr(sr),
+          style: const TextStyle(color: Colors.black54, fontSize: 12)),
+    ];
+  }
+
+  String _stopAr(String sr) {
+    switch (sr) {
+      case 'blocked':
+        return 'توقف: حظر من جوجل';
+      case 'cancelled':
+        return 'ملغاة';
+      case 'error':
+        return 'توقف: خطأ';
+      case 'quota':
+        return 'بانتظار الحصة';
+      default:
+        return '';
+    }
+  }
+
+  /// بند 3.4: الوقت المتبقي — بلا سطر قبل معرفة الشركات.
+  List<Widget> _estimateWidgets(ScraperState state) {
+    final est = state.estimateNow;
+    if (est == null) return const [];
+    return [
+      Text('الوقت المتبقي: ' + _humanRange(est),
+          style: const TextStyle(color: Colors.black54, fontSize: 12)),
+    ];
+  }
+
+  String _humanRange(Estimate e) {
+    if (e.high.inMinutes < 90) {
+      return 'حوالي ' +
+          e.low.inMinutes.toString() +
+          ' إلى ' +
+          e.high.inMinutes.toString() +
+          ' دقيقة (تقدير)';
+    }
+    String h(Duration d) {
+      final v = d.inMinutes / 60.0;
+      final rr = v >= 10 ? v.round() : (v * 10).round() / 10.0;
+      return rr.toString();
+    }
+    return 'حوالي ' + h(e.low) + ' إلى ' + h(e.high) + ' ساعات (تقدير)';
   }
 
   Future<void> _openResults(ScraperState state, JobMeta job) async {
@@ -224,71 +333,117 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
   Widget _jobCard(ScraperState state, JobMeta job) {
     final isActive = state.running && job.id == state.activeJobId;
+    final interpreted = job.googleInterpretedAs.trim();
+    final showInterpreted =
+        interpreted.isNotEmpty && interpreted != job.query.trim();
     return Card(
       color: isActive ? Colors.amber.shade50 : null,
       child: Padding(
         padding: const EdgeInsets.all(12),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+        child: Stack(
           children: [
-            Text(
-              job.query + (job.city.isEmpty ? '' : ' — ' + job.city),
-              style: const TextStyle(fontWeight: FontWeight.bold),
+            // مساحة زر X أعلى اليسار حتى لا يتراكب مع المحتوى (بند 2.1).
+            Padding(
+              padding: const EdgeInsetsDirectional.only(end: 40, top: 2),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  // 1) العنوان
+                  Text(
+                    job.query + (job.city.isEmpty ? '' : ' — ' + job.city),
+                    style: const TextStyle(fontWeight: FontWeight.bold),
+                  ),
+                  // 2) "جوجل فهمتها كـ" — فقط إن اختلفت عن الاستعلام
+                  if (showInterpreted) ...[
+                    const SizedBox(height: 2),
+                    Text('جوجل فهمتها كـ: ' + interpreted,
+                        style: const TextStyle(
+                            color: Colors.black54, fontSize: 12)),
+                  ],
+                  const SizedBox(height: 4),
+                  // 3) النطاق
+                  Text('شبكة ' +
+                      job.grid.toString() +
+                      '×' +
+                      job.grid.toString() +
+                      ' — المناطق ' +
+                      job.areasDone.toString() +
+                      ' من ' +
+                      job.areasTotal.toString()),
+                  // 4) التقدم + العدادات
+                  Text(_phaseAr(job.phase) +
+                      ' — شركات ' +
+                      job.totalLeads.toString() +
+                      ' — هاتف ' +
+                      job.withPhone.toString() +
+                      ' — إيميل ' +
+                      job.withEmail.toString() +
+                      ' — جديدة ' +
+                      job.freshCount.toString() +
+                      '، من الكاش ' +
+                      job.cachedCount.toString()),
+                  // 5) التواريخ النسبية
+                  Text(
+                      'أُنشئت: ' +
+                          _relTime(job.createdAt) +
+                          ' — آخر نشاط: ' +
+                          _relTime(job.updatedAt),
+                      style: const TextStyle(
+                          color: Colors.black54, fontSize: 12)),
+                  // 6) حالة التوقف + 7) العدّاد/الجاهزية (بند 2.3)
+                  ..._stopWidgets(state, job),
+                  // 8) الوقت المتبقي (بند 3)
+                  ..._estimateWidgets(state),
+                  const SizedBox(height: 8),
+                  Wrap(spacing: 8, runSpacing: 4, children: [
+                    if (isActive) ...[
+                      const Chip(label: Text('جارية الآن')),
+                    ] else ...[
+                      FilledButton(
+                        onPressed: state.running
+                            ? null
+                            : () async {
+                                await state.resumeJob(job.id);
+                                if (!mounted) return;
+                                final onTop =
+                                    ModalRoute.of(context)?.isCurrent ?? false;
+                                if (onTop && state.leads.isNotEmpty) {
+                                  Navigator.of(context).push(MaterialPageRoute(
+                                      builder: (_) =>
+                                          ResultsScreen(jobId: job.id)));
+                                }
+                              },
+                        child: const Text('استئناف'),
+                      ),
+                      if (state.running)
+                        const Text('في مهمة جارية',
+                            style: TextStyle(
+                                color: Colors.black54, fontSize: 12)),
+                    ],
+                    if (job.totalLeads > 0)
+                      TextButton(
+                        onPressed: () => _openResults(state, job),
+                        child: const Text('فتح النتائج'),
+                      ),
+                    TextButton(
+                      onPressed: () => _confirmDelete(state, job),
+                      child: const Text('حذف',
+                          style: TextStyle(color: Colors.red)),
+                    ),
+                  ]),
+                ],
+              ),
             ),
-            const SizedBox(height: 4),
-            Text(_phaseAr(job.phase) +
-                ' (' +
-                job.index.toString() +
-                ' خطوة منجزة) — شركات ' +
-                job.totalLeads.toString() +
-                ' — هاتف ' +
-                job.withPhone.toString() +
-                ' — إيميل ' +
-                job.withEmail.toString()),
-            Text('آخر نشاط: ' + _relTime(job.updatedAt),
-                style: const TextStyle(color: Colors.black54, fontSize: 12)),
-            const SizedBox(height: 8),
-            Wrap(spacing: 8, runSpacing: 4, children: [
-              if (isActive) ...[
-                const Chip(label: Text('جارية الآن')),
-              ] else ...[
-                FilledButton(
-                  onPressed: state.running
-                      ? null
-                      : () async {
-                          await state.resumeJob(job.id);
-                          if (!mounted) return;
-                          final onTop =
-                              ModalRoute.of(context)?.isCurrent ?? false;
-                          if (onTop && state.leads.isNotEmpty) {
-                            Navigator.of(context).push(MaterialPageRoute(
-                                builder: (_) => ResultsScreen(jobId: job.id)));
-                          }
-                        },
-                  child: const Text('استئناف'),
-                ),
-                if (state.running)
-                  const Text('في مهمة جارية',
-                      style: TextStyle(color: Colors.black54, fontSize: 12)),
-              ],
-              if (job.totalLeads > 0)
-                TextButton(
-                  onPressed: () => _openResults(state, job),
-                  child: const Text('فتح النتائج'),
-                ),
-              TextButton(
-                onPressed: state.running && isActive
-                    ? null
-                    : () async {
-                        await state.cancelJob(job.id);
-                      },
-                child: const Text('إلغاء المهمة'),
+            // زر X أعلى اليسار (end في RTL) — بند 2.1
+            PositionedDirectional(
+              end: 0,
+              top: 0,
+              child: IconButton(
+                tooltip: 'إلغاء المهمة',
+                icon: const Icon(Icons.close),
+                onPressed: () => _confirmCancel(state, job),
               ),
-              TextButton(
-                onPressed: () => _confirmDelete(state, job),
-                child: const Text('حذف', style: TextStyle(color: Colors.red)),
-              ),
-            ]),
+            ),
           ],
         ),
       ),
@@ -494,6 +649,71 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   }
 }
 
+
+/// مؤقت واحد مشترك يحدّث كل العدادات التنازلي (بند 2.3: لا مؤقت لكل بطاقة).
+class _Tick {
+  static Timer? _timer;
+  static final List<VoidCallback> _listeners = <VoidCallback>[];
+
+  static void attach(VoidCallback fn) {
+    _listeners.add(fn);
+    _timer ??= Timer.periodic(const Duration(seconds: 1), (_) {
+      for (final f in List<VoidCallback>.of(_listeners)) {
+        f();
+      }
+    });
+  }
+
+  static void detach(VoidCallback fn) {
+    _listeners.remove(fn);
+    if (_listeners.isEmpty) {
+      _timer?.cancel();
+      _timer = null;
+    }
+  }
+}
+
+/// عدّاد تنازلي لجاهزية الاستئناف (بند 2.2) — الصيغة mm:ss أو h:mm:ss.
+class _CountdownText extends StatefulWidget {
+  const _CountdownText({required this.target});
+
+  final DateTime target;
+
+  @override
+  State<_CountdownText> createState() => _CountdownTextState();
+}
+
+class _CountdownTextState extends State<_CountdownText> {
+  late final VoidCallback _onTick;
+
+  @override
+  void initState() {
+    super.initState();
+    _onTick = () {
+      if (mounted) setState(() {});
+    };
+    _Tick.attach(_onTick);
+  }
+
+  @override
+  void dispose() {
+    _Tick.detach(_onTick);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final left = widget.target.difference(DateTime.now());
+    final s = left.isNegative ? 0 : left.inSeconds;
+    final hh = s ~/ 3600;
+    final mm = ((s % 3600) ~/ 60).toString().padLeft(2, '0');
+    final ss = (s % 60).toString().padLeft(2, '0');
+    final txt = hh > 0 ? hh.toString() + ':' + mm + ':' + ss : mm + ':' + ss;
+    return Text('⏳ ' + txt,
+        style: const TextStyle(
+            fontWeight: FontWeight.bold, color: Colors.deepOrange));
+  }
+}
 
 class _LiveLogCard extends StatefulWidget {
   const _LiveLogCard();

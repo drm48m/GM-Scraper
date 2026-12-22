@@ -18,6 +18,16 @@ class JobMeta {
   DateTime createdAt;
   DateTime updatedAt;
 
+  /// ما "فهمتها" جوجل من الاستعلام — يظهر بالبطاقة (بند 1.3).
+  String googleInterpretedAs;
+
+  /// سبب آخر توقف: quota (الحصة) | blocked | cancelled | error | '' (بند 1.2).
+  String stopReason;
+
+  /// المناطق المنجزة من areasTotal (شبكة grid × grid) (بند 1.1).
+  int areasDone;
+  int areasTotal;
+
   JobMeta({
     required this.id,
     this.query = '',
@@ -31,6 +41,10 @@ class JobMeta {
     this.freshCount = 0,
     this.cachedCount = 0,
     this.cancelled = false,
+    this.googleInterpretedAs = '',
+    this.stopReason = '',
+    this.areasDone = 0,
+    this.areasTotal = 1,
     DateTime? createdAt,
     DateTime? updatedAt,
   })  : createdAt = createdAt ?? DateTime.now(),
@@ -51,6 +65,13 @@ class JobMeta {
         freshCount: j['freshCount'] is int ? j['freshCount'] as int : 0,
         cachedCount: j['cachedCount'] is int ? j['cachedCount'] as int : 0,
         cancelled: j['cancelled'] == true,
+        googleInterpretedAs: (j['googleInterpretedAs'] ?? '').toString(),
+        stopReason: (j['stopReason'] ?? '').toString(),
+        areasDone: j['areasDone'] is int ? j['areasDone'] as int : 0,
+        // الملفات القديمة بدون areasTotal = شبكة grid × grid (بند 1.2).
+        areasTotal: j['areasTotal'] is int
+            ? j['areasTotal'] as int
+            : (j['grid'] is int ? (j['grid'] as int) * (j['grid'] as int) : 1),
         createdAt:
             DateTime.tryParse((j['createdAt'] ?? '').toString()) ?? DateTime.now(),
         updatedAt:
@@ -70,7 +91,18 @@ class JobMeta {
         'freshCount': freshCount,
         'cachedCount': cachedCount,
         'cancelled': cancelled,
+        'googleInterpretedAs': googleInterpretedAs,
+        'stopReason': stopReason,
+        'areasDone': areasDone,
+        'areasTotal': areasTotal,
         'createdAt': createdAt.toIso8601String(),
         'updatedAt': updatedAt.toIso8601String(),
       };
+}
+
+/// استخراج ما "فهمته" جوجل من عنوان صفحة النتائج (بند 1.3):
+/// '"مستشار تعليمي" in Riyadh...' → 'مستشار تعليمي'؛ عنوان بلا اقتباسات → ''.
+String extractInterpretedAs(String pageTitle) {
+  final m = RegExp(r'^"([^"]+)"\s+in\s+').firstMatch(pageTitle.trim());
+  return m?.group(1) ?? '';
 }

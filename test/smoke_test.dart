@@ -11,7 +11,10 @@ import 'package:maps_lead_kit/models/lead.dart';
 import 'package:maps_lead_kit/state/place_cache.dart';
 import 'package:maps_lead_kit/state/scraper_state.dart'
     show
+        Estimate,
         cityNotFound,
+        estimateRemaining,
+        resumeAtFrom,
         scanStatusLabel,
         kMaxSavedJobs,
         ScraperState,
@@ -158,6 +161,52 @@ void main() {
     final csv = CsvExporter.build([l], phoneMark: false);
     expect(csv.contains('\u200F'), isFalse);
     expect(csv.contains('"+970 59 123 4567"'), isTrue);
+  });
+
+  // ===================== C2 — v1.6.2+36 (البنود 1-3) =====================
+
+  group('C2 — محتوى البطاقة والتقدير', () {
+    test('JobMeta round trip يشمل الحقول الجديدة', () {
+      final j = JobMeta(
+        id: 'j1',
+        query: 'مطاعم',
+        city: 'غزة',
+        grid: 3,
+        googleInterpretedAs: 'مطاعم غزة',
+        stopReason: 'quota',
+        areasDone: 4,
+        areasTotal: 9,
+      );
+      final back = JobMeta.fromJson(j.toJson());
+      expect(back.googleInterpretedAs, 'مطاعم غزة');
+      expect(back.stopReason, 'quota');
+      expect(back.areasDone, 4);
+      expect(back.areasTotal, 9);
+    });
+
+    test('extractInterpretedAs: اقتباس وعنوان بلا اقتباسات', () {
+      expect(extractInterpretedAs('"مستشار تعليمي" in Riyadh'),
+          'مستشار تعليمي');
+      expect(extractInterpretedAs('Riyadh restaurants'), '');
+    });
+
+    test('resumeAtFrom: آخر تسجيل + 60 دقيقة', () {
+      final at = resumeAtFrom([1000, 5000, 3000]);
+      expect(at.millisecondsSinceEpoch, 5000 + 60 * 60 * 1000);
+    });
+
+    test('estimateRemaining: low لا يتجاوز high و null عند الشركات الفارغة',
+        () {
+      expect(estimateRemaining(leadsCount: 0), isNull);
+      final e = estimateRemaining(
+        leadsCount: 10,
+        detailRemaining: 5,
+        siteRemaining: 3,
+        deepRemaining: 2,
+      );
+      expect(e, isNotNull);
+      expect(e!.low <= e.high, isTrue);
+    });
   });
 }
 

@@ -849,6 +849,15 @@ return JSON.stringify({url:location.href.slice(0,160),title:document.title,place
 
   Future<String> currentHtml() => _js('document.documentElement.outerHTML');
 
+  /// عنوان الصفحة الحالي — لاستخراج ما "فهمته" جوجل (بند 1.3).
+  Future<String> currentTitle() async {
+    try {
+      return await _js('document.title');
+    } catch (_) {
+      return '';
+    }
+  }
+
   /// Short description of the current page structure for diagnostics.
   Future<String> probe() async {
     final base = await _js(_probeJs);
