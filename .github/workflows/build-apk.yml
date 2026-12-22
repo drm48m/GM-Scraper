@@ -101,14 +101,13 @@ jobs:
           # 2) verify keystore + discover the REAL alias and keystore type
           if ! KT_OUT=$(keytool -list -v -keystore "$KS" -storepass "$GM_SCRAPER_KEYSTORE_PASSWORD" 2>&1); then
             echo "::error title=signing::keystore NOT readable with GM_SCRAPER_KEYSTORE_PASSWORD (wrong store password or corrupt base64)"
-            echo "$KT_OUT" | tail -5
             exit 1
           fi
           REAL_ALIAS=$(echo "$KT_OUT" | grep 'Alias name:' | head -1 | awk '{print $3}')
           KS_TYPE=$(echo "$KT_OUT" | grep 'Keystore type:' | head -1 | awk '{print $3}')
           echo "::notice title=signing::keystore OK — type=$KS_TYPE alias=$REAL_ALIAS"
           if [ "$REAL_ALIAS" != "$GM_SCRAPER_KEY_ALIAS" ]; then
-            echo "::warning title=signing::alias mismatch: secret says '$GM_SCRAPER_KEY_ALIAS' but keystore has '$REAL_ALIAS' — using the keystore alias (was breaking packageRelease)"
+            echo "::warning title=signing::alias mismatch — using the keystore alias '$REAL_ALIAS'"
           fi
 
           # 3) key password: PKCS12 entries are protected by the STORE password
@@ -116,9 +115,6 @@ jobs:
             JKS|jks) KP="$GM_SCRAPER_KEY_PASSWORD" ;;
             *) KP="$GM_SCRAPER_KEYSTORE_PASSWORD" ;;
           esac
-          if [ "$KP" != "$GM_SCRAPER_KEY_PASSWORD" ]; then
-            echo "::warning title=signing::PKCS12: distinct key password is ignored at generation — using store password for keyPassword (was breaking packageRelease)"
-          fi
 
           # 4) write android/key.properties (android/ is generated, never committed)
           {
@@ -128,10 +124,49 @@ jobs:
             echo "keyPassword=$KP"
           } > android/key.properties
 
-          # 5) inject the Gradle signing block (idempotent)
-          G=android/app/build.gradle
-          if ! grep -q "GM-Scraper release signing" "$G"; then
-            cat >> "$G" <<'GRADLE_SIGNING'
+          # 5) inject into the REAL build script (Kotlin DSL .kts preferred, else Groovy).
+          #    Never create an ORPHAN android/app/build.gradle next to build.gradle.kts —
+          #    the Flutter tool then reads the orphan and fails with
+          #    "Your app is using an unsupported Gradle project" (root cause, Runs #150-#157).
+          echo "::notice title=signing::android/app contains: $(ls android/app | tr '\n' ' ')"
+          echo "::notice title=signing::gradle.properties: $( (grep -E 'builtInKotlin|newDsl' android/gradle.properties 2>/dev/null || true) | tr '\n' ' ')"
+          GROOVY=android/app/build.gradle
+          KTS=android/app/build.gradle.kts
+          if [ -f "$KTS" ]; then
+            G="$KTS"
+            if ! grep -q "GM-Scraper release signing" "$G"; then
+              cat >> "$G" <<'GM_KTS_SIGNING'
+
+          // ===== GM-Scraper release signing (injected by CI) =====
+          val gmKeyPropsFile = rootProject.file("key.properties")
+          val gmKeyProps = java.util.Properties().apply {
+              if (gmKeyPropsFile.exists()) gmKeyPropsFile.inputStream().use { load(it) }
+          }
+
+          android {
+              signingConfigs {
+                  maybeCreate("release").apply {
+                      if (gmKeyPropsFile.exists()) {
+                          storeFile = rootProject.file(gmKeyProps.getProperty("storeFile"))
+                          storePassword = gmKeyProps.getProperty("storePassword")
+                          keyAlias = gmKeyProps.getProperty("keyAlias")
+                          keyPassword = gmKeyProps.getProperty("keyPassword")
+                      }
+                  }
+              }
+              buildTypes {
+                  getByName("release") {
+                      signingConfig = signingConfigs.getByName("release")
+                  }
+              }
+          }
+          GM_KTS_SIGNING
+            fi
+            grep -q 'signingConfig = signingConfigs.getByName("release")' "$G" || { echo "::error title=signing::kts signing NOT applied"; exit 1; }
+          elif [ -f "$GROOVY" ]; then
+            G="$GROOVY"
+            if ! grep -q "GM-Scraper release signing" "$G"; then
+              cat >> "$G" <<'GM_GROOVY_SIGNING'
 
           // ===== GM-Scraper release signing (injected by CI) =====
           def keystoreProperties = new Properties()
@@ -157,9 +192,20 @@ jobs:
                   }
               }
           }
-          GRADLE_SIGNING
+          GM_GROOVY_SIGNING
+            fi
+            grep -q "signingConfig signingConfigs.release" "$G" || { echo "::error title=signing::groovy signing NOT applied"; exit 1; }
+          else
+            echo "::error title=signing::no android/app/build.gradle(.kts) found — template mismatch"
+            ls -la android android/app
+            exit 1
           fi
-          grep -q "signingConfig signingConfigs.release" "$G" || { echo "::error::signing NOT applied"; exit 1; }
+          # leak guard: if a heredoc terminator leaked into the file the injection is corrupt
+          if grep -qE 'GM_KTS_SIGNING|GM_GROOVY_SIGNING|set -euo pipefail' "$G"; then
+            echo "::error title=signing::heredoc leaked into $G — injection corrupt"
+            exit 1
+          fi
+          echo "::notice title=signing::signing config injected into $G"
       - name: Install dependencies
         run: flutter pub get
 
