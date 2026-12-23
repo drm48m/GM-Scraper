@@ -28,6 +28,12 @@ class JobMeta {
   int areasDone;
   int areasTotal;
 
+  /// أعداد التقدير المتبقية لهذه المهمة (R2.3) — تُحدَّث بـ _saveJob.
+  /// الملفات القديمة بدونها تُعامل كـ0 (لا تقدير قبل أول حفظ).
+  int detailRemaining;
+  int siteRemaining;
+  int deepRemaining;
+
   JobMeta({
     required this.id,
     this.query = '',
@@ -45,6 +51,9 @@ class JobMeta {
     this.stopReason = '',
     this.areasDone = 0,
     this.areasTotal = 1,
+    this.detailRemaining = 0,
+    this.siteRemaining = 0,
+    this.deepRemaining = 0,
     DateTime? createdAt,
     DateTime? updatedAt,
   })  : createdAt = createdAt ?? DateTime.now(),
@@ -72,6 +81,12 @@ class JobMeta {
         areasTotal: j['areasTotal'] is int
             ? j['areasTotal'] as int
             : (j['grid'] is int ? (j['grid'] as int) * (j['grid'] as int) : 1),
+        detailRemaining:
+            j['detailRemaining'] is int ? j['detailRemaining'] as int : 0,
+        siteRemaining:
+            j['siteRemaining'] is int ? j['siteRemaining'] as int : 0,
+        deepRemaining:
+            j['deepRemaining'] is int ? j['deepRemaining'] as int : 0,
         createdAt:
             DateTime.tryParse((j['createdAt'] ?? '').toString()) ?? DateTime.now(),
         updatedAt:
@@ -95,6 +110,9 @@ class JobMeta {
         'stopReason': stopReason,
         'areasDone': areasDone,
         'areasTotal': areasTotal,
+        'detailRemaining': detailRemaining,
+        'siteRemaining': siteRemaining,
+        'deepRemaining': deepRemaining,
         'createdAt': createdAt.toIso8601String(),
         'updatedAt': updatedAt.toIso8601String(),
       };

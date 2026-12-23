@@ -27,6 +27,26 @@ const double kEstSiteSecs = 1.3;
 const double kEstDeepSecs = 20;
 const int kHourlyPages = 40;
 
+/// R2.2: نسبة المواقع بانتظار الفحص التي ستحتاج لاحقاً فحصاً عميقاً.
+const double kDeepShare = 0.4;
+
+/// R2.2: أعداد التقدير المتبقية — بلا عدّ مزدوج: الشركة بانتظار الفحص
+/// تُحسب بالمواقع فقط (مع حصة [kDeepShare] للعميق)، والشركة التي خلص
+/// فحصها وبلا إيميل تُحسب بالعميق فقط (fetchStatus = deep خلصت).
+({int detail, int site, int deep}) remainingCounts(List<Lead> leads) {
+  final detail =
+      leads.where((l) => !l.detailsDone && l.mapsUrl.isNotEmpty).length;
+  final site =
+      leads.where((l) => l.website.isNotEmpty && l.fetchStatus.isEmpty).length;
+  final deepBase = leads
+      .where((l) =>
+          l.website.isNotEmpty &&
+          l.emails.isEmpty &&
+          (l.fetchStatus == 'http' || l.fetchStatus == 'error'))
+      .length;
+  return (detail: detail, site: site, deep: deepBase + (site * kDeepShare).ceil());
+}
+
 /// نطاق تقدير الوقت (بند 3.2): low ≤ high دائماً.
 class Estimate {
   final Duration low;
@@ -50,6 +70,7 @@ Estimate? estimateRemaining({
   int detailRemaining = 0,
   int siteRemaining = 0,
   int deepRemaining = 0,
+  int usedInLastHour = 0,
   double detailSecs = kEstDetailSecs,
   double siteSecs = kEstSiteSecs,
   double deepSecs = kEstDeepSecs,
@@ -57,9 +78,13 @@ Estimate? estimateRemaining({
 }) {
   if (leadsCount <= 0) return null;
   final pages = hourlyPages <= 0 ? 1 : hourlyPages;
-  // انتظار الحصة: كل 40 صفحة تفاصيل ≈ 60 دقيقة انتظار (بند 3.2).
+  // R2.1: انتظار الحصة — لا تحسب أول [pages] صفحة (الحصة الفاضية الآن)،
+  // بل الصفحات الزائدة فقط: كل [pages] صفحة ≈ 60 دقيقة انتظار.
+  final freeSlots = (pages - usedInLastHour).clamp(0, pages);
+  final waitingPages = (detailRemaining - freeSlots).clamp(0, detailRemaining);
+  final quotaWaitSecs = (waitingPages / pages) * 3600;
   final totalSecs = detailRemaining * detailSecs +
-      (detailRemaining / pages) * 60 * 60 +
+      quotaWaitSecs +
       siteRemaining * siteSecs +
       deepRemaining * deepSecs;
   return Estimate(
@@ -1021,7 +1046,7 @@ class ScraperState extends ChangeNotifier {
     final cityMissing = cityNotFound(jobCity, center);
     _log(
         cityMissing
-            ? '⚠️ ما ا��لقت المدينة — بحث بمنطقة وحدة'
+            ? '⚠️ ما انلقت المدينة — بحث بمنطقة وحدة'
             : 'المدينة: ' +
                 (jobCity.isEmpty ? 'منطقة وحدة' : jobCity) +
                 ' — ' +
@@ -1039,7 +1064,11 @@ class ScraperState extends ChangeNotifier {
       final pt = points[p];
       final url = MapsClient.buildSearchUrl(searchQuery,
           lat: pt?[0], lng: pt?[1], hl: settings.language);
-      if (settings.debugMode) _debug('url: ' + url + '\n');
+      if (settings.debugMode) {
+        _debug('url: ' + url + '\n');
+        // R3.2/AC6: مجموع الأحداث المتجاهلة بالتقرير.
+        _debug(browser.navDiagnostics() + '\n');
+      }
       var page = _usable(await _searchWithRetry(browser, url,
           liteQuery: jobQuery + (jobCity.isEmpty ? '' : ' in ' + jobCity)));
       if (page == null) break;
@@ -1221,6 +1250,14 @@ class ScraperState extends ChangeNotifier {
     for (var attempt = 0; attempt < 3 && !cancelled; attempt++) {
       final page = await b.searchPage(url,
           isCancelled: () => cancelled, liteQuery: liteQuery);
+      // R3.2: إن انتهت المهلة وكان في أحداث تحميل متجاهلة — سطر warn
+      // فيه رابط آخر حدث مرفوض + رابط الطلب.
+      if (page.status == 'timeout' && b.ignoredLoadEvents > 0) {
+        _log('⚠️ تجاهل حدث تحميل قديم: ' +
+            b.lastIgnoredUrl +
+            ' — الطلب: ' +
+            url, level: 'warn', phase: 'search');
+      }
       if (page.status == 'blocked') {
         if (!await _handleBlock(b)) {
           _halted = true;
@@ -1664,18 +1701,18 @@ class ScraperState extends ChangeNotifier {
 
   /// تقدير الوقت المتبقي للواجهة (بند 3.4) — null قبل معرفة الشركات.
   Estimate? get estimateNow {
-    final detailRemaining = leads
-        .where((l) => !l.detailsDone && l.mapsUrl.isNotEmpty)
-        .length;
-    final siteRemaining =
-        leads.where((l) => l.website.isNotEmpty && l.fetchStatus.isEmpty).length;
-    final deepRemaining =
-        leads.where((l) => l.emails.isEmpty && l.website.isNotEmpty).length;
+    // R2.2: بلا عدّ مزدوج بين الفحص والفحص العميق.
+    final c = remainingCounts(leads);
+    // R2.1: عدد صفحات التفاصيل المستهلكة خلال آخر 60 دقيقة.
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    final usedInLastHour =
+        _detailTimes.where((t) => nowMs - t <= 3600000).length;
     return estimateRemaining(
       leadsCount: leads.length,
-      detailRemaining: detailRemaining,
-      siteRemaining: siteRemaining,
-      deepRemaining: deepRemaining,
+      detailRemaining: c.detail,
+      siteRemaining: c.site,
+      deepRemaining: c.deep,
+      usedInLastHour: usedInLastHour,
       detailSecs: _detailSecSamples.length >= 5 ? _avg(_detailSecSamples) : kEstDetailSecs,
       siteSecs: _siteSecSamples.length >= 5 ? _avg(_siteSecSamples) : kEstSiteSecs,
       deepSecs: _deepSecSamples.length >= 5 ? _avg(_deepSecSamples) : kEstDeepSecs,
@@ -2033,6 +2070,11 @@ class ScraperState extends ChangeNotifier {
       // بند 1.2: حقول البطاقة — النطاق والتقدم وسبب التوقف.
       meta.areasTotal = jobGrid < 1 ? 1 : jobGrid * jobGrid;
       meta.areasDone = phase == 'search' ? index : meta.areasTotal;
+      // R2.3: أعداد التقدير لكل مهمة — تُحفظ معها لعرض تقديرها هي.
+      final counts = remainingCounts(leads);
+      meta.detailRemaining = counts.detail;
+      meta.siteRemaining = counts.site;
+      meta.deepRemaining = counts.deep;
       meta.stopReason = cancelled
           ? 'cancelled'
           : (_quotaStopped
@@ -2060,6 +2102,9 @@ class ScraperState extends ChangeNotifier {
       'stopReason': meta?.stopReason ?? '',
       'areasDone': meta?.areasDone ?? 0,
       'areasTotal': meta?.areasTotal ?? (jobGrid < 1 ? 1 : jobGrid * jobGrid),
+      'detailRemaining': meta?.detailRemaining ?? 0,
+      'siteRemaining': meta?.siteRemaining ?? 0,
+      'deepRemaining': meta?.deepRemaining ?? 0,
       'leads': leads.map((l) => l.toJson()).toList(),
     });
     _saveChain = _saveChain.then((_) async {
@@ -2134,6 +2179,15 @@ class ScraperState extends ChangeNotifier {
           meta.areasTotal = (data['areasTotal'] is int)
               ? data['areasTotal'] as int
               : (jobGrid < 1 ? 1 : jobGrid * jobGrid);
+          meta.detailRemaining = (data['detailRemaining'] is int)
+              ? data['detailRemaining'] as int
+              : 0;
+          meta.siteRemaining = (data['siteRemaining'] is int)
+              ? data['siteRemaining'] as int
+              : 0;
+          meta.deepRemaining = (data['deepRemaining'] is int)
+              ? data['deepRemaining'] as int
+              : 0;
         }
         leads.clear();
         final list = (data['leads'] ?? []) as List<dynamic>;

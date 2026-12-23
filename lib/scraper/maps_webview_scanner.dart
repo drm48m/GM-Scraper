@@ -86,6 +86,12 @@ class MapsBrowser {
   Completer<void>? _loadDone;
   bool _loadError = false;
 
+  /// B3 (R3.2): أحداث التحميل المتجاهلة داخل التنقّل الحالي + مجموعها.
+  int ignoredLoadEvents = 0;
+  int navIgnoredTotal = 0;
+  String lastIgnoredUrl = '';
+  String lastNavRequestUrl = '';
+
   // --- B3: جيل التنقّل — يميّز حدث التحميل المتأخر للصفحة السابقة ---
   /// يزداد مع كل loadUrl في [_go].
   int _navSeq = 0;
@@ -673,6 +679,8 @@ return JSON.stringify({url:location.href.slice(0,160),title:document.title,place
     // جيل تنقّل جديد (B3): أي حدث تحميل متبقي من التنقّل السابق يُتجاهل.
     _navSeq = _navSeq + 1;
     _pendingUrl = url;
+    ignoredLoadEvents = 0; // R3.2: يُصفَّر عند كل تنقّل
+    lastNavRequestUrl = url;
     final done = Completer<void>();
     _loadDone = done;
     try {
@@ -725,8 +733,15 @@ return JSON.stringify({url:location.href.slice(0,160),title:document.title,place
     final f = _normNavUrl(finishedUrl);
     if (f.isEmpty) return false;
     if (f == _normNavUrl(pendingUrl)) return true;
-    return f == startedUrl && startedSeq == navSeq;
+    // R3.1: قبول أي حدث بدأ تحميله ضمن هذا الجيل — مهما تغيّر الرابط
+    // (http→https، www، ترميز عربي). الحدث المتأخر القديم (بدأ قبل
+    // الجيل) يُرفض. معامل [startedUrl] محفوظ للتوافق فقط.
+    return startedSeq == navSeq;
   }
+
+  /// B3 (R3.2): سطر التقرير — مجموع الأحداث المتجاهلة.
+  String navDiagnostics() =>
+      'nav_ignored_total=' + navIgnoredTotal.toString();
 
   void _completeLoad(String finishedUrl) {
     final d = _loadDone;
@@ -738,6 +753,10 @@ return JSON.stringify({url:location.href.slice(0,160),title:document.title,place
       startedSeq: _startedSeq,
       navSeq: _navSeq,
     )) {
+      // R3.2: تشخيص — حدث متجاهل (غالباً متأخر لصفحة سابقة).
+      ignoredLoadEvents++;
+      navIgnoredTotal++;
+      lastIgnoredUrl = finishedUrl;
       return;
     }
     d.complete();

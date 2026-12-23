@@ -271,9 +271,25 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     }
   }
 
-  /// بند 3.4: الوقت المتبقي — بلا سطر قبل معرفة الشركات.
-  List<Widget> _estimateWidgets(ScraperState state) {
-    final est = state.estimateNow;
+  /// بند 3.4 + R2.3: الوقت المتبقي — كل مهمة تعرض تقديرها هي؛ المهمة
+  /// النشطة الجارية تستمر بالمعايرة الحية. بلا سطر قبل معرفة الشركات
+  /// ولا قبل أول حفظ (أعداد 0 للملفات القديمة).
+  List<Widget> _estimateWidgets(ScraperState state, JobMeta job) {
+    final Estimate? est;
+    if (job.id == state.activeJobId) {
+      est = state.estimateNow;
+    } else if (job.detailRemaining <= 0 &&
+        job.siteRemaining <= 0 &&
+        job.deepRemaining <= 0) {
+      est = null;
+    } else {
+      est = estimateRemaining(
+        leadsCount: job.totalLeads,
+        detailRemaining: job.detailRemaining,
+        siteRemaining: job.siteRemaining,
+        deepRemaining: job.deepRemaining,
+      );
+    }
     if (est == null) return const [];
     return [
       Text('الوقت المتبقي: ' + _humanRange(est),
@@ -411,7 +427,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                   // 6) حالة التوقف + 7) العدّاد/الجاهزية (بند 2.3)
                   ..._stopWidgets(state, job),
                   // 8) الوقت المتبقي (بند 3)
-                  ..._estimateWidgets(state),
+                  ..._estimateWidgets(state, job),
                   const SizedBox(height: 8),
                   Wrap(spacing: 8, runSpacing: 4, children: [
                     if (isActive) ...[

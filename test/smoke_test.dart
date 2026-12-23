@@ -14,6 +14,8 @@ import 'package:maps_lead_kit/state/scraper_state.dart'
         Estimate,
         cityNotFound,
         estimateRemaining,
+        kDeepShare,
+        remainingCounts,
         resumeAtFrom,
         scanStatusLabel,
         kMaxSavedJobs,
@@ -21,6 +23,7 @@ import 'package:maps_lead_kit/state/scraper_state.dart'
         ScrapeSettings;
 import 'package:maps_lead_kit/scraper/maps_client.dart';
 import 'package:flutter/material.dart';
+import 'package:maps_lead_kit/scraper/maps_webview_scanner.dart';
 import 'package:maps_lead_kit/scraper/site_scanner.dart';
 import 'package:maps_lead_kit/ui/home_screen.dart';
 import 'package:maps_lead_kit/ui/results_screen.dart';
@@ -206,6 +209,112 @@ void main() {
       );
       expect(e, isNotNull);
       expect(e!.low <= e.high, isTrue);
+    });
+  });
+
+  // ===================== TASK CARD #11 — تصحيحات المراجعة =====================
+
+  group('R1.3 — حارس الأحرف التالفة', () {
+    test('لا يوجد U+FFFD بأي ملف بـlib/**/*.dart', () {
+      final bad = <String>[];
+      for (final f in Directory('lib')
+          .listSync(recursive: true)
+          .whereType<File>()
+          .where((f) => f.path.endsWith('.dart'))) {
+        final lines = f.readAsLinesSync();
+        for (var i = 0; i < lines.length; i++) {
+          if (lines[i].contains('\uFFFD')) {
+            bad.add(f.path + ':' + (i + 1).toString());
+          }
+        }
+      }
+      expect(bad, isEmpty, reason: 'أحرف U+FFFD تالفة بـ: ' + bad.join(', '));
+    });
+  });
+
+  group('R2 — تقدير الوقت المتبقي', () {
+    test('R2.4(أ): 28 شركة جديدة + حصة فاضية ← بلا انتظار وهمي', () {
+      final e = estimateRemaining(
+          leadsCount: 28, detailRemaining: 28, usedInLastHour: 0);
+      expect(e, isNotNull);
+      expect(e!.high.inMinutes, lessThan(60)); // AC2
+    });
+
+    test('R2.4(ب): 100 شركة ← الانتظار للـ60 الزائدة فقط', () {
+      final free = estimateRemaining(
+          leadsCount: 100, detailRemaining: 100, usedInLastHour: 0);
+      final used = estimateRemaining(
+          leadsCount: 100, detailRemaining: 100, usedInLastHour: 40);
+      expect(free!.low.inMinutes, greaterThan(60)); // ساعة+ للزائد
+      expect(used!.low.inMinutes, greaterThan(free.low.inMinutes));
+    });
+
+    test('R2.4(ج): حصة ممتلئة + 10 صفحات ← انتظار ≈ 15 دقيقة', () {
+      // الانتظار = 10/40×3600 = 900ث؛ الإجمالي = 10×18+900 = 1080ث
+      final e = estimateRemaining(
+          leadsCount: 10, detailRemaining: 10, usedInLastHour: 40);
+      expect(e!.low.inMinutes, inInclusiveRange(8, 16));
+      expect(e.high.inMinutes, inInclusiveRange(15, 25));
+    });
+
+    test('R2.4(د): leadsCount = 0 ← null', () {
+      expect(estimateRemaining(leadsCount: 0), isNull);
+    });
+
+    test('R2.5: لا عدّ مزدوج بين الفحص والفحص العميق', () {
+      final s = ScraperState();
+      // بانتظار الفحص: تُحسب site فقط (+ حصة للعميق)
+      s.leads.add(Lead(title: 'A', website: 'https://a.com'));
+      // خلص فحصها وبلا إيميل: تُحسب deep فقط
+      s.leads.add(
+          Lead(title: 'B', website: 'https://b.com', fetchStatus: 'http'));
+      // خلص فحصها العميق ومعها إيميل: لا تُحسب
+      s.leads.add(Lead(
+          title: 'C',
+          website: 'https://c.com',
+          fetchStatus: 'deep',
+          emails: 'x@y.com'));
+      final c = remainingCounts(s.leads);
+      expect(c.site, 1); // AC4
+      expect(c.detail, 0);
+      expect(c.deep, 1 + (1 * kDeepShare).ceil()); // 1 + 1
+    });
+  });
+
+  group('R3.3 — قبول أحداث التحميل', () {
+    test('تحويل http→https بنفس الجيل مع onLoadStart للنهائي ← يُقبل', () {
+      expect(
+          MapsBrowser.loadEventCompletesNav(
+            finishedUrl: 'https://www.x.com/',
+            pendingUrl: 'http://x.com',
+            startedUrl: 'https://www.x.com/',
+            startedSeq: 2,
+            navSeq: 2,
+          ),
+          isTrue);
+    });
+
+    test('حدث لرابط مختلف قبل أي onLoadStart بالجيل الجديد ← يُرفض', () {
+      expect(
+          MapsBrowser.loadEventCompletesNav(
+            finishedUrl: 'https://old.example/page',
+            pendingUrl: 'https://new.example/page',
+            startedUrl: 'https://old.example/page',
+            startedSeq: 1,
+            navSeq: 2,
+          ),
+          isFalse);
+    });
+
+    test('حدث للرابط المطلوب نفسه ← يُقبل دائماً', () {
+      expect(
+          MapsBrowser.loadEventCompletesNav(
+            finishedUrl: 'https://x.example/a',
+            pendingUrl: 'https://x.example/a',
+            startedSeq: -1,
+            navSeq: 5,
+          ),
+          isTrue);
     });
   });
 }
