@@ -115,7 +115,7 @@
 |---|---|---|
 | M1 | `estimate.dart` + `scrape_settings.dart` + `job_log.dart` | ✅ مكتملة (2026-12-24) |
 | M2 | `job_repository.dart` + `cache_repository.dart` | ✅ مكتملة ومُعتمدة (2026-12-24) — CI: `🎉 88 tests passed` (run #181)؛ `_saveJob`/`_loadJobs` انتقالا فعلياً إلى M3 |
-| M3 | `job_manager.dart` + `quota_tracker.dart` | ✅ مكتملة (2026-12-24) |
+| M3 | `job_manager.dart` + `quota_tracker.dart` | ✅ مكتملة ومُعتمدة (2026-12-24) — CI: `🎉 92 tests passed` (run #184) |
 | M4 | `notification_service.dart` | ⏳ |
 | M5 | المراحل الثلاث (9-11) | ⏳ |
 
