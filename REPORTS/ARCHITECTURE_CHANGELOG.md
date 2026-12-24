@@ -89,4 +89,19 @@
 
 **درس مُوثَّق (شفافية):** run #183 (أول رفع) فشل بالتحليل — لأن **أسماء الامتدادات يجب أن تكون ضمن النطاق**: ملف اختبار يستورد `scraper_state.dart` بنمط `show ...` كان يخفي الامتدادات فيظهر `undefined_method`. **الإصلاح:** إضافة `JobManager, QuotaTracker` لقائمة `show` بسطر واحد (التزام `9a29f0b7`). القاعدة الآن موثّقة: أي `import` بنمط `show` يجب أن يشمل أسماء الامتدادات.
 
-**الخطوة التالية:** M4 — `notification_service.dart`.
+
+---
+
+## M4 — 2026-12-24: استخراج خدمة الإشعارات
+
+| ماذا نُقل | من | إلى | الأسطر |
+|---|---|---|---|
+| `_pushNotification`, `_startForeground`, `testNotification`, `_schedulePush`, `_pushTitle`, `_pushBody` | `scraper_state.dart` | `lib/state/notification_service.dart` (213 سطراً) | ~189 |
+
+**كيف:** نفس أسلوب M3 (`part` + `extension NotificationService on ScraperState`) — الجسوم حرفاً حرفاً. تعديلان حرفيان فقط: `ScraperState.pushTitleFor(...)` و`ScraperState.pushBodyFor(...)` بالاسم الصريح (static لا يُحلّ من الامتدادات). **الدوال الثابتة** (`pushTitleFor`, `pushBodyFor`, `describeServiceResult`) **تبقى بالكلاس** للتوافق مع الاختبارات والواجهة.
+
+**النتيجة:** `scraper_state.dart`: **1823 ← 1628 سطراً**.
+
+**الدليل:** فحوصات آلية + اختبارات `test/services_m4_test.dart` (3 اختبارات) + CI (يُسجَّل أسفله).
+
+**الخطوة التالية:** M5 — المراحل الثلاث (search/details/scan) + الترقية الافتراضية للامتدادات إلى كلاسات حقيقية (الخيار ج).

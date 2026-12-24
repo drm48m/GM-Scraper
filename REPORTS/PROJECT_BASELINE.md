@@ -23,7 +23,7 @@
 | `lib/core` · `lib/export` · `lib/models` · `lib/scraper` · `lib/state` · `lib/ui` | مجلدات | — |
 | `lib/scraper/site_scanner.dart` | ملف | 512 سطراً |
 | `lib/export/csv_exporter.dart` | ملف | 149 سطراً |
-| `lib/state/scraper_state.dart` | ملف | **2477 سطراً / 96,925 بايت** (مُثبت بالقراءة الكاملة — و2301 بعد M1، و2270 بعد M2، و1823 بعد M3) |
+| `lib/state/scraper_state.dart` | ملف | **2477 سطراً / 96,925 بايت** (مُثبت بالقراءة الكاملة — و2301 بعد M1، و2270 بعد M2، و1823 بعد M3، و1628 بعد M4) |
 | `test/smoke_test.dart` | ملف | 950 سطراً — **67 اختباراً** |
 | `test/blockers_b2_b3_b5_test.dart` | ملف | 130 سطراً — **9 اختبارات** |
 | `android_assets/` | مجلد | أصول (سكربتات/حقن صفحات) |
