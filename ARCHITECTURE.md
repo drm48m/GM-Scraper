@@ -2,7 +2,7 @@
 
 > **الغرض:** مرجع دائم لكل خدمات ووظائف البرنامج — تفتحه لما بدك تتذكر أو تعدّل أي شي، فتلاقي الملف المقصود **مباشرة** بدون ما تدوّر بالملفات الكبيرة.
 > **قابل للتحديث:** أي تعديل أو إضافة مستقبلية تُضاف سطراً إلى «سجل التحديثات» أسفل الملف (والأسماء الجديدة تُضاف لجداولها).
-> **آخر تحديث:** 2026-12-24 | **الإصدار:** 1.0 | **الحالة العامة:** 🟢 M1–M2 مكتملتين — التنفيذ جارٍ (M3 هو التالي)
+> **آخر تحديث:** 2026-12-24 | **الإصدار:** 1.0 | **الحالة العامة:** 🟢 M1–M3 مكتملة — التنفيذ جارٍ (M4 هو التالي)
 
 ---
 
@@ -13,10 +13,10 @@
 | وقت المهمة / التقديرات | `lib/state/estimate.dart` | ✅ منقول (M1) |
 | التأخيرات والإعدادات | `lib/state/scrape_settings.dart` | ✅ منقول (M1) |
 | سجل النشاط (اللوق) | `lib/state/job_log.dart` | ✅ منقول (M1) |
-| حفظ وقراءة ملفات المهام | `lib/state/job_repository.dart` | 🟡 I/O نُقل (M2) — `_saveJob`/`_loadJobs` مع M3 |
-| إنشاء/حذف/فتح المهام | `lib/state/job_manager.dart` | 📋 مخطط |
+| حفظ وقراءة ملفات المهام | `lib/state/job_repository.dart` | ✅ مكتمل (M2 + M3) |
+| إنشاء/حذف/فتح المهام | `lib/state/job_manager.dart` | ✅ منقول (M3) |
 | الكاش (ما انحفظ وين) | `lib/state/cache_repository.dart` | ✅ منقول (M2) |
-| حصة جوجل (40 صفحة/ساعة) | `lib/state/quota_tracker.dart` | 📋 مخطط |
+| حصة جوجل (40 صفحة/ساعة) | `lib/state/quota_tracker.dart` | ✅ منقول (M3) |
 | الإشعارات والخدمة الأمامية | `lib/state/notification_service.dart` | 📋 مخطط |
 | مرحلة البحث | `lib/state/search_coordinator.dart` | 📋 مخطط |
 | مرحلة جمع التفاصيل | `lib/state/details_processor.dart` | 📋 مخطط |
@@ -115,7 +115,7 @@
 |---|---|---|
 | M1 | `estimate.dart` + `scrape_settings.dart` + `job_log.dart` | ✅ مكتملة (2026-12-24) |
 | M2 | `job_repository.dart` + `cache_repository.dart` | ✅ مكتملة ومُعتمدة (2026-12-24) — CI: `🎉 88 tests passed` (run #181)؛ `_saveJob`/`_loadJobs` انتقالا فعلياً إلى M3 |
-| M3 | `job_manager.dart` + `quota_tracker.dart` | ⏳ |
+| M3 | `job_manager.dart` + `quota_tracker.dart` | ✅ مكتملة (2026-12-24) |
 | M4 | `notification_service.dart` | ⏳ |
 | M5 | المراحل الثلاث (9-11) | ⏳ |
 

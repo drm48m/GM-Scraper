@@ -64,4 +64,24 @@
 
 **لم يُمس:** `_saveJob`/`_loadJobs` ومنطق المهام والإشعارات والمراحل والواجهة.
 
-**الخطوة التالية:** M3 — `job_manager.dart` + `quota_tracker.dart` (يشمل النقل الفعلي لـ`_saveJob`/`_loadJobs`).
+
+---
+
+## M3 — 2026-12-24: استخراج منطق المهام والحصة (المنطقة الحمراء)
+
+| ماذا نُقل | من | إلى | الأسطر |
+|---|---|---|---|
+| `createJob`, `deleteJob`, `openJob`, `loadJob`, `_loadJobs`, `_saveJob`, `_saveJobThrottled`, `_migrateLegacyJob`, `_loadJobLog`, `_flushLog`, `findIncompleteJob`, `jobById`, `sortedJobs`, `incompleteJobs`, `savedResultsJobs` | `scraper_state.dart` | `lib/state/job_manager.dart` (409 أسطر) | ~344 |
+| `_detailQuotaOk`, `_recordDetail`, `_loadDetailTimes`, `_sampleTime`, `calibrated`, `estimateNow`, `quotaResumeAt`, `_avg` | `scraper_state.dart` | `lib/state/quota_tracker.dart` (82 سطراً) | ~63 |
+
+**المنهج (قرار مهني موثّق):** كود المهام هو الأخطر (حالة + I/O + سلاسل كتابة غير متزامنة) — لذلك نُقل بأسلوب **`part` + `extension JobManager on ScraperState`**: الجسوم **حرف حرف** مع بقاء الحالة والواجهة كما هي تماماً. هذا فصل **فيزيائي كامل** (كل ملف بمسؤولية وحدة + مسار مباشر للتعديل) بصفر تغيير سلوكي. التعليقات التوثيقية سافرت مع كل دالة.
+
+**تعديل حرفي وحيد:** `writeJobFile(...)` ← `ScraperState.writeJobFile(...)` داخل `_saveJob` — لأن أعضاء `static` لا تُحلّ من داخل extension. لا أثر سلوكي.
+
+**النتيجة:** `scraper_state.dart`: **2270 ← 1823 سطراً** (−447). إجمالي ما تبقّى بالكلاس: الحالة + `run()` + التنسيق + المؤقتات + الإشعارات.
+
+**حدود موثّقة (بصراحة):** الـ`extension` تعطي فصل الملفات والمسؤوليات الآن؛ أما **الاستقلال الكامل (صناديق DI + اختبار مستقل بلا ScraperState)** فيتحقق بالترقية إلى كلاسات حقيقية بمرحلة M5/الخيار ج — وهو قرار معلن لا مخفي.
+
+**الدليل:** فحوصات آلية (الأقواس متوازنة + لا أثر للجسوم المنقولة بالمفهرس + كل استدعاءات الواجهة كما هي) + اختبارات `test/services_m3_test.dart` (4 اختبارات) + CI (يُسجَّل أسفله).
+
+**الخطوة التالية:** M4 — `notification_service.dart`.
