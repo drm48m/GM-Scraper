@@ -7,6 +7,12 @@ import '../models/lead.dart';
 
 /// Reads a business website and extracts emails and social links.
 class SiteScanner {
+  SiteScanner({Future<(String?, String)> Function(String url)? fetcher})
+      : _fetcher = fetcher;
+
+  /// بديل الجلب للاختبارات بدون شبكة؛ إن كان null يُستخدم الجلب الحقيقي.
+  final Future<(String?, String)> Function(String url)? _fetcher;
+
   final Dio _dio = Dio(BaseOptions(
     connectTimeout: const Duration(seconds: 12),
     receiveTimeout: const Duration(seconds: 12),
@@ -130,9 +136,9 @@ class SiteScanner {
 
     var pagesTried = 1;
     var pagesOk = 1;
-    if (emails.length < 2) {
-      // روابط الاتصال الفعلية من الصفحة الرئيسية أولاً، ثم مسارات
-      // شائعة (إنجليزية + عربية) لأن مواقعنا العربية تستخدم روابط مختلفة.
+    // TASK CARD #12 + أمر المستخدم: تُفتح كل صفحات التواصل المرشحة
+    // وتُجمع منها كل الإيميلات — بلا شرط وبلا break.
+    {
       final candidates = <String>[];
       final linkRe = RegExp(r'href="([^"]+)"');
       for (final m in linkRe.allMatches(homepage)) {
@@ -154,11 +160,13 @@ class SiteScanner {
         '/%D8%A7%D8%AA%D8%B5%D9%84-%D8%A8%D9%86%D8%A7',
         '/%D8%AA%D9%88%D8%A7%D8%B5%D9%84-%D9%85%D8%B9%D9%86%D8%A7',
       ]);
+      final openedTargets = <String>{};
       for (final p in candidates) {
+        final target = p.startsWith('http')
+            ? p
+            : (p.startsWith('/') ? '$working$p' : '$working/' + p);
+        if (!openedTargets.add(target)) continue; // لا تُفتح نفس الصفحة مرتين
         try {
-          final target = p.startsWith('http')
-              ? p
-              : (p.startsWith('/') ? '$working$p' : '$working/' + p);
           final res = await _fetch(target);
           pagesTried++;
           final html = res.$1;
@@ -166,7 +174,7 @@ class SiteScanner {
             pagesOk++;
             _collect(html, lead, emails, withSocials: withSocials);
           }
-          if (emails.length >= 2) break;
+          // TASK CARD #12: لا توقف — تُجمع كل الإيميلات من كل الصفحات
         } catch (_) {}
         await Future.delayed(const Duration(milliseconds: 300));
       }
@@ -415,7 +423,12 @@ class SiteScanner {
   /// GET that follows redirects by hand so EVERY hop is checked.
   /// يجلب الصفحة ويرجّع (HTML أو null، سبب الفشل التشخيصي).
   /// التشخيص لا يغيّر النتيجة: ما زال يرجع null عند الفشل.
-  Future<(String?, String)> _fetch(String url) async {
+  Future<(String?, String)> _fetch(String url) {
+    final injected = _fetcher;
+    return injected != null ? injected(url) : _fetchChecked(url);
+  }
+
+  Future<(String?, String)> _fetchChecked(String url) async {
     var current = url;
     for (var hop = 0; hop <= 4; hop++) {
       if (!await _isSafeUrl(current)) return (null, 'host-خاص');
@@ -492,8 +505,7 @@ class SiteScanner {
       final c = rank(a).compareTo(rank(b));
       return c != 0 ? c : idx[a.key]!.compareTo(idx[b.key]!);
     });
-    // الحد: 3 على الأقل، ولا يقل أبداً عن عدد الإيميلات المحفوظة.
-    final limit = pinned.length > 3 ? pinned.length : 3;
-    return list.take(limit).map((e) => e.key).join('; ');
+    // TASK CARD #12: لا قص — كل الإيميلات المُجمّعة تُرجَع.
+    return list.map((e) => e.key).join('; ');
   }
 }

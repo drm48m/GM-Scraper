@@ -4,7 +4,6 @@ import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:permission_handler/permission_handler.dart';
 
-import '../core/selectors.dart';
 import '../models/lead.dart';
 
 /// Writes the CSV to the public Downloads folder.
@@ -26,19 +25,17 @@ class CsvExporter {
     buf.writeln(Lead.csvHeaders.map(_quote).join(','));
     final phoneIdx = Lead.csvHeaders.indexOf('phone');
     final seen = <String>{};
-    final emailRe = RegExp(kEmailPattern);
     for (final l in leads) {
       final key = (l.placeId + '|' + l.phone + '|' + l.emails).toLowerCase();
       if (!seen.add(key)) continue;
       // نسخة للتصدير فقط: build لا تعدّل بيانات المستخدم الأصلية.
-      // نسخة كاملة للتصدير (copyFrom دالة دمج ولا تنسخ كل الحقول).
       final l2 = Lead.fromJson(l.toJson());
       if (l2.emails.isNotEmpty) {
+        // TASK CARD #12: لا قص ولا فلترة ثانية — كل إيميل مُجمّع يُصدَّر.
         l2.emails = l2.emails
             .split(';')
             .map((e) => e.trim())
-            .where((e) => e.isNotEmpty && emailRe.hasMatch(e))
-            .take(3)
+            .where((e) => e.isNotEmpty)
             .join('; ');
       }
       final row = l2.toCsvRow();

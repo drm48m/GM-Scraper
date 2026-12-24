@@ -158,6 +158,8 @@ void main() {
   });
 
   noFeedRegressionTests();
+  emailCapRegressionTests();
+  contactPagesCrawlTests();
 
   test('csv phone mark can be turned off', () {
     final l = Lead(title: 'A', phone: '+970 59 123 4567');
@@ -801,5 +803,147 @@ group('parser fixtures', () {
           ScraperState.describeServiceResult(const ServiceRequestSuccess()),
           'ok');
     });
+  });
+}
+
+
+/// TASK CARD #12 — لا حد لأعداد الإيميلات: كل ما يُجمع يظهر بالنتيجة والتصدير.
+void emailCapRegressionTests() {
+  final scanner = SiteScanner();
+  const dom = 'mydomain.com';
+  const names12 = [
+    'ali', 'sara', 'omar', 'lina', 'khaled', 'nour',
+    'hala', 'fadi', 'rana', 'yousef', 'dana', 'tariq',
+  ];
+
+  List<String> emailsOf(String raw) =>
+      raw.split(';').map((e) => e.trim()).where((e) => e.isNotEmpty).toList();
+
+  String htmlWith(List<String> emails) =>
+      '<html><body><p>${emails.join(' ')}</p></body></html>';
+
+  test('12 إيميل مختلف → كلهم بالنتيجة النهائية (لا قص عند 3)', () {
+    final list = [for (final n in names12) '$n@$dom'];
+    final lead = Lead(title: 'A', website: 'https://$dom');
+    scanner.collectFromHtml(htmlWith(list), lead);
+    final got = emailsOf(lead.emails);
+    expect(got, hasLength(12));
+    expect(got, containsAll(list));
+  });
+
+  test('محفوظة + جديد: الكل موجود والمحفوظة أولاً بترتيبها الأصلي', () {
+    final lead = Lead(
+      title: 'B',
+      website: 'https://$dom',
+      emails: 'zuhdi@$dom; abed@$dom',
+    );
+    final fresh = ['saleem@$dom', 'hadi@$dom', 'wafaa@$dom'];
+    scanner.collectFromHtml(htmlWith(fresh), lead);
+    final got = emailsOf(lead.emails);
+    expect(got, hasLength(5));
+    expect(got, containsAll([...fresh, 'zuhdi@$dom', 'abed@$dom']));
+    expect(got.sublist(0, 2), ['zuhdi@$dom', 'abed@$dom']);
+  });
+
+  test('لا فقدان بيانات عند التصدير CSV (كل الإيميلات بالخانة)', () {
+    final list = [for (final n in names12) '$n@$dom'];
+    final lead =
+        Lead(title: 'C', website: 'https://$dom', emails: list.join('; '));
+    final csv = CsvExporter.build([lead]);
+    for (final e in list) {
+      expect(csv.contains(e), isTrue, reason: 'الإيميل $e مفقود من الـCSV');
+    }
+    expect(csv.contains(list.join('; ')), isTrue);
+  });
+
+  test('إعادة الجمع تحافظ على المحفوظ وتضيف الجديد بلا قص (تراكم)', () {
+    final lead = Lead(title: 'D', website: 'https://$dom', emails: 'first@$dom');
+    scanner.collectFromHtml(htmlWith(['n1@$dom', 'n2@$dom']), lead);
+    expect(emailsOf(lead.emails), hasLength(3));
+    scanner.collectFromHtml(htmlWith(['n3@$dom', 'n4@$dom']), lead);
+    final got = emailsOf(lead.emails);
+    expect(got, hasLength(5));
+    expect(got.first, 'first@$dom');
+    expect(got, containsAll(['n1@$dom', 'n2@$dom', 'n3@$dom', 'n4@$dom']));
+  });
+}
+
+/// أمر المستخدم المباشر (بعد بطاقة #12) — لا توقف عند إيميلين.
+void contactPagesCrawlTests() {
+  const dom = 'mydomain.com';
+  const base = 'https://$dom';
+  const names12 = [
+    'ali', 'sara', 'omar', 'lina', 'khaled', 'nour',
+    'hala', 'fadi', 'rana', 'yousef', 'dana', 'tariq',
+  ];
+
+  String big(String body) => '<html><body>$body${'x' * 400}</body></html>';
+
+  List<String> emailsOf(String raw) =>
+      raw.split(';').map((e) => e.trim()).where((e) => e.isNotEmpty).toList();
+
+  test('لا توقف عند إيميلين: كل صفحات التواصل تُفتح وتُجمع', () async {
+    final opened = <String>[];
+    var n = 0;
+    final scanner = SiteScanner(fetcher: (url) async {
+      opened.add(url);
+      final nm = names12[n++];
+      final body = url == base
+          ? '<p>$nm@$dom</p><a href="/our-contact">تواصل</a>'
+          : '<p>$nm@$dom</p>';
+      return (big(body), '');
+    });
+    final lead = Lead(title: 'A', website: base);
+    await scanner.scan(lead);
+    expect(opened.length, 10);
+    expect(emailsOf(lead.emails), hasLength(10));
+    expect(lead.scanNote, 'صفحات: 10/10');
+  });
+
+  test('حتى لو الصفحة الرئيسية أعطت 3 إيميلات: صفحات التواصل تُفتح', () async {
+    final opened = <String>[];
+    var n = 3;
+    final scanner = SiteScanner(fetcher: (url) async {
+      opened.add(url);
+      if (url == base) {
+        return (
+          big('<p>ali@$dom</p><p>sara@$dom</p><p>omar@$dom</p>'
+              '<a href="/our-contact">تواصل</a>'),
+          '',
+        );
+      }
+      final nm = names12[n++];
+      return (big('<p>$nm@$dom</p>'), '');
+    });
+    final lead = Lead(title: 'B', website: base);
+    await scanner.scan(lead);
+    expect(opened.length, 10);
+    expect(emailsOf(lead.emails), hasLength(12));
+    expect(emailsOf(lead.emails),
+        containsAll(['ali@$dom', 'sara@$dom', 'omar@$dom']));
+  });
+
+  test('نفس الصفحة لا تُفتح مرتين (روابط مكررة)', () async {
+    final opened = <String>[];
+    var n = 1;
+    final scanner = SiteScanner(fetcher: (url) async {
+      opened.add(url);
+      if (url == base) {
+        return (
+          big('<p>ali@$dom</p>'
+              '<a href="/our-contact">تواصل</a>'
+              '<a href="/our-contact">تواصل</a>'
+              '<a href="/contact">اتصل</a>'),
+          '',
+        );
+      }
+      final nm = names12[n++];
+      return (big('<p>$nm@$dom</p>'), '');
+    });
+    final lead = Lead(title: 'C', website: base);
+    await scanner.scan(lead);
+    expect(opened.toSet().length, opened.length);
+    expect(opened.length, 10);
+    expect(emailsOf(lead.emails), hasLength(10));
   });
 }
