@@ -17,81 +17,16 @@ import '../scraper/maps_client.dart';
 import '../scraper/maps_webview_scanner.dart';
 import '../scraper/site_scanner.dart';
 import 'place_cache.dart';
+import 'estimate.dart';
+import 'job_log.dart';
+import 'scrape_settings.dart';
+
+export 'estimate.dart';
+export 'job_log.dart';
+export 'scrape_settings.dart';
 
 /// إصدار التطبيق — يظهر بالتقرير والشاشة الرئيسية。
 const String kAppVersion = '1.6.2';
-
-/// ثوابت التقدير (بند 3.1) — مكان واحد.
-const double kEstDetailSecs = 18;
-const double kEstSiteSecs = 1.3;
-const double kEstDeepSecs = 20;
-const int kHourlyPages = 40;
-
-/// R2.2: نسبة المواقع بانتظار الفحص التي ستحتاج لاحقاً فحصاً عميقاً.
-const double kDeepShare = 0.4;
-
-/// R2.2: أعداد التقدير المتبقية — بلا عدّ مزدوج: الشركة بانتظار الفحص
-/// تُحسب بالمواقع فقط (مع حصة [kDeepShare] للعميق)، والشركة التي خلص
-/// فحصها وبلا إيميل تُحسب بالعميق فقط (fetchStatus = deep خلصت).
-({int detail, int site, int deep}) remainingCounts(List<Lead> leads) {
-  final detail =
-      leads.where((l) => !l.detailsDone && l.mapsUrl.isNotEmpty).length;
-  final site =
-      leads.where((l) => l.website.isNotEmpty && l.fetchStatus.isEmpty).length;
-  final deepBase = leads
-      .where((l) =>
-          l.website.isNotEmpty &&
-          l.emails.isEmpty &&
-          (l.fetchStatus == 'http' || l.fetchStatus == 'error'))
-      .length;
-  return (detail: detail, site: site, deep: deepBase + (site * kDeepShare).ceil());
-}
-
-/// نطاق تقدير الوقت (بند 3.2): low ≤ high دائماً.
-class Estimate {
-  final Duration low;
-  final Duration high;
-  const Estimate(this.low, this.high);
-}
-
-/// وقت جاهزية الاستئناف بعد حصة التفاصيل (بند 2.3).
-/// [detailTimes] بالمللي ثانية — نفس وحدة _recordDetail.
-DateTime resumeAtFrom(List<int> detailTimes) =>
-    DateTime.fromMillisecondsSinceEpoch(
-        (detailTimes.isEmpty ? 0 : detailTimes.reduce((a, b) => a > b ? a : b)) +
-            60 * 60 * 1000);
-
-/// تقدير الوقت المتبقي (بند 3.2) — دالة نقية قابلة للاختبار.
-/// ترجع null قبل معرفة عدد الشركات ([leadsCount] ≤ 0).
-/// القيم المعايَرة ([detailSecs] و[siteSecs] و[deepSecs]) تُمرَّر من
-/// المتوسط المتحرك بعد 5 عينات، وإلا تُستخدم الثوابت.
-Estimate? estimateRemaining({
-  required int leadsCount,
-  int detailRemaining = 0,
-  int siteRemaining = 0,
-  int deepRemaining = 0,
-  int usedInLastHour = 0,
-  double detailSecs = kEstDetailSecs,
-  double siteSecs = kEstSiteSecs,
-  double deepSecs = kEstDeepSecs,
-  int hourlyPages = kHourlyPages,
-}) {
-  if (leadsCount <= 0) return null;
-  final pages = hourlyPages <= 0 ? 1 : hourlyPages;
-  // R2.1: انتظار الحصة — لا تحسب أول [pages] صفحة (الحصة الفاضية الآن)،
-  // بل الصفحات الزائدة فقط: كل [pages] صفحة ≈ 60 دقيقة انتظار.
-  final freeSlots = (pages - usedInLastHour).clamp(0, pages);
-  final waitingPages = (detailRemaining - freeSlots).clamp(0, detailRemaining);
-  final quotaWaitSecs = (waitingPages / pages) * 3600;
-  final totalSecs = detailRemaining * detailSecs +
-      quotaWaitSecs +
-      siteRemaining * siteSecs +
-      deepRemaining * deepSecs;
-  return Estimate(
-    Duration(milliseconds: (totalSecs * 0.7 * 1000).round()),
-    Duration(milliseconds: (totalSecs * 1.3 * 1000).round()),
-  );
-}
 
 /// الحد الأقصى للمهام المحفوظة (المنتهية وغير المكتملة معاً) — كل مهمة
 /// بتخزّن نتائجها كاملة بملف. لا يُحذف أي مهمة تلقائياً أبداً — المستخدم
@@ -126,118 +61,7 @@ String scanStatusLabel(Lead lead) {
 }
 
 /// حدث بالسجل المباشر: وقت + مرحلة + مستوى + رسالة + رموز نتيجة.
-class LogEntry {
-  final DateTime time;
-  final String phase; // prep | search | details | scan | done | system
-  final String level; // info | success | warn | error
-  final String message;
-  final List<String> chips;
-  LogEntry(this.time, this.phase, this.level, this.message,
-      [this.chips = const []]);
 
-  Map<String, dynamic> toJson() => {
-        'time': time.toIso8601String(),
-        'phase': phase,
-        'level': level,
-        'message': message,
-        'chips': chips,
-      };
-
-  factory LogEntry.fromJson(Map<String, dynamic> j) => LogEntry(
-        DateTime.tryParse((j['time'] ?? '').toString()) ?? DateTime.now(),
-        (j['phase'] ?? 'system').toString(),
-        (j['level'] ?? 'info').toString(),
-        (j['message'] ?? '').toString(),
-        [for (final c in ((j['chips'] ?? []) as List)) c.toString()],
-      );
-}
-
-class ScrapeSettings {
-  // الحماية من الحظر
-  int delayMinMs = 2000;
-  int delayMaxMs = 6000;
-  int breakEvery = 15;
-  int hourlyDetailLimit = 40;
-
-  // الأساسي
-  int maxSites = 200;
-  bool scanSites = true;
-  bool withSocials = true;
-
-  // متقدم
-  bool deepScan = true;
-  bool debugMode = true;
-
-  /// 'auto' | 'ar' | 'en' | '' — passed to Google as `hl`. Empty means the
-  /// WebView and the IP decide, which is the safest fingerprint.
-  String language = '';
-
-  /// Grid order: 'snake' walks the areas row by row (spatially adjacent, like
-  /// a person panning the map). 'random' keeps the old random order.
-  String gridOrder = 'snake';
-
-  /// What to do when the results list does not render for an area:
-  /// 'once' = wait and retry the same area once (previous behaviour),
-  /// 'twice' = two retries, 'skip' = move to the next area, 'stop' = halt.
-  String noFeedAction = 'once';
-
-
-  /// Adds an invisible right-to-left mark before phone numbers in the CSV so
-  /// Excel/Sheets keep the "+" and leading zeros. Turn it off when the numbers
-  /// are fed to another tool.
-  bool csvPhoneMark = true;
-
-  /// مفتاح الدولة للأرقام المحلية (مثل 966 أو 970) — يُستخدم لزر الواتساب.
-  String phoneCountryCode = '';
-
-  Future<void> load() async {
-    try {
-      final p = await SharedPreferences.getInstance();
-      delayMinMs = p.getInt('delayMinMs') ?? delayMinMs;
-      delayMaxMs = p.getInt('delayMaxMs') ?? delayMaxMs;
-      breakEvery = p.getInt('breakEvery') ?? breakEvery;
-      hourlyDetailLimit = p.getInt('hourlyDetailLimit') ?? hourlyDetailLimit;
-      maxSites = p.getInt('maxSites') ?? maxSites;
-      scanSites = p.getBool('scanSites') ?? scanSites;
-      withSocials = p.getBool('withSocials') ?? withSocials;
-      deepScan = p.getBool('deepScan') ?? deepScan;
-      debugMode = p.getBool('debugMode') ?? debugMode;
-      language = p.getString('language') ?? language;
-      gridOrder = p.getString('gridOrder') ?? gridOrder;
-      noFeedAction = p.getString('noFeedAction') ?? noFeedAction;
-      csvPhoneMark = p.getBool('csvPhoneMark') ?? csvPhoneMark;
-      phoneCountryCode = p.getString('phoneCountryCode') ?? phoneCountryCode;
-      if (delayMaxMs < delayMinMs) delayMaxMs = delayMinMs;
-      // تحصين بيانات (بند 5.4): قيم محفوظة فاسدة لا تعطّل الإعدادات.
-      maxSites = max(1, maxSites);
-      if (!const ['', 'ar', 'en'].contains(language)) language = '';
-      if (gridOrder != 'random') gridOrder = 'snake';
-      if (!const ['once', 'twice', 'skip', 'stop'].contains(noFeedAction)) {
-        noFeedAction = 'once';
-      }
-    } catch (_) {}
-  }
-
-  Future<void> save() async {
-    try {
-      final p = await SharedPreferences.getInstance();
-      await p.setInt('delayMinMs', delayMinMs);
-      await p.setInt('delayMaxMs', delayMaxMs);
-      await p.setInt('breakEvery', breakEvery);
-      await p.setInt('hourlyDetailLimit', hourlyDetailLimit);
-      await p.setInt('maxSites', maxSites);
-      await p.setBool('scanSites', scanSites);
-      await p.setBool('withSocials', withSocials);
-      await p.setBool('deepScan', deepScan);
-      await p.setBool('debugMode', debugMode);
-      await p.setString('language', language);
-      await p.setString('gridOrder', gridOrder);
-      await p.setString('noFeedAction', noFeedAction);
-      await p.setBool('csvPhoneMark', csvPhoneMark);
-      await p.setString('phoneCountryCode', phoneCountryCode);
-    } catch (_) {}
-  }
-}
 
 /// حالة التطبيق: يشغّل المهمة ويحدّث التقدم والنتائج.
 class ScraperState extends ChangeNotifier {
