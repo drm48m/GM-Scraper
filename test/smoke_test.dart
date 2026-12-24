@@ -20,7 +20,10 @@ import 'package:maps_lead_kit/state/scraper_state.dart'
         scanStatusLabel,
         kMaxSavedJobs,
         ScraperState,
-        ScrapeSettings;
+        ScrapeSettings,
+        // M3: أسماء الامتدادات يجب أن تكون ضمن النطاق لاستدعاء وظائفها
+        JobManager,
+        QuotaTracker;
 import 'package:maps_lead_kit/scraper/maps_client.dart';
 import 'package:flutter/material.dart';
 import 'package:maps_lead_kit/scraper/maps_webview_scanner.dart';
