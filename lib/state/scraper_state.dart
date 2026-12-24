@@ -16,13 +16,16 @@ import '../models/lead.dart';
 import '../scraper/maps_client.dart';
 import '../scraper/maps_webview_scanner.dart';
 import '../scraper/site_scanner.dart';
-import 'place_cache.dart';
+import 'cache_repository.dart';
+import 'job_repository.dart';
 import 'estimate.dart';
 import 'job_log.dart';
 import 'scrape_settings.dart';
 
+export 'cache_repository.dart';
 export 'estimate.dart';
 export 'job_log.dart';
+export 'job_repository.dart';
 export 'scrape_settings.dart';
 
 /// إصدار التطبيق — يظهر بالتقرير والشاشة الرئيسية。
@@ -66,7 +69,8 @@ String scanStatusLabel(Lead lead) {
 /// حالة التطبيق: يشغّل المهمة ويحدّث التقدم والنتائج.
 class ScraperState extends ChangeNotifier {
   final ScrapeSettings settings = ScrapeSettings();
-  final PlaceCache _cache = PlaceCache();
+  final CacheRepository _cacheRepo = CacheRepository();
+  final JobRepository _jobsRepo = JobRepository();
 
   final List<Lead> leads = [];
   bool running = false;
@@ -91,11 +95,8 @@ class ScraperState extends ChangeNotifier {
   @visibleForTesting
   Directory? debugDocsDir;
 
-  Future<Directory> _docsDir() async {
-    final d = debugDocsDir;
-    if (d != null) return d;
-    return getApplicationDocumentsDirectory();
-  }
+  Future<Directory> _docsDir() =>
+      _jobsRepo.docsDir(debugDocsDir: debugDocsDir);
 
   final Random _rng = Random();
   List<int> _detailTimes = [];
@@ -141,7 +142,7 @@ class ScraperState extends ChangeNotifier {
   /// Consecutive search areas that showed no result list even after a retry.
   int _noFeedStrikes = 0;
 
-  int get cacheSize => _cache.length;
+  int get cacheSize => _cacheRepo.size;
   int get withPhone => leads.where((l) => l.phone.isNotEmpty).length;
   int get withEmail => leads.where((l) => l.emails.isNotEmpty).length;
 
@@ -191,7 +192,7 @@ class ScraperState extends ChangeNotifier {
 
   Future<void> init() async {
     await settings.load();
-    await _cache.load();
+    await _cacheRepo.load();
     await _loadDetailTimes();
     await _migrateLegacyJob();
     await _loadJobs();
@@ -1563,48 +1564,22 @@ class ScraperState extends ChangeNotifier {
 
   // ---------------------------------------------------------------- cache ----
 
-  String _identityFor(Lead lead) {
-    final savedId = lead.placeId.trim();
-    if (savedId.startsWith('http://') || savedId.startsWith('https://')) {
-      return MapsClient.placeKey(savedId, lead.title);
-    }
-    if (savedId.isNotEmpty) return savedId.toLowerCase();
-    return MapsClient.placeKey(lead.mapsUrl, lead.title);
-  }
+  String _identityFor(Lead lead) => _cacheRepo.identityFor(lead);
 
-  bool _applyCache(Lead l) {
-    final c = _cache.get(l.placeId);
-    if (c != null) {
-      l.copyFrom(c);
-      return true;
-    }
-    return false;
-  }
+  bool _applyCache(Lead l) => _cacheRepo.applyCache(l);
 
-  Future<void> _cacheLeads() async {
-    for (final l in leads) {
-      // Only cache a place when the site scan actually ran (or was skipped),
-      // otherwise the next run would skip its website check.
-      if (l.detailsDone && (l.fetchStatus.isNotEmpty || !settings.scanSites)) {
-        _cache.put(l);
-      }
-    }
-    await _cache.save();
-  }
+  Future<void> _cacheLeads() =>
+      _cacheRepo.cacheLeads(leads, scanSites: settings.scanSites);
 
   Future<void> clearCache() async {
-    await _cache.clear();
+    await _cacheRepo.clear();
     notifyListeners();
   }
 
   // ---------------------------------------------------------- job control ----
 
-  Future<Directory> _jobsDir() async {
-    final dir = await _docsDir();
-    final jobsDir = Directory('${dir.path}/jobs');
-    if (!await jobsDir.exists()) await jobsDir.create(recursive: true);
-    return jobsDir;
-  }
+  Future<Directory> _jobsDir() =>
+      _jobsRepo.jobsDir(debugDocsDir: debugDocsDir);
 
   JobMeta? jobById(String id) {
     for (final j in jobs) {
@@ -1865,14 +1840,8 @@ class ScraperState extends ChangeNotifier {
   /// كتابة ملف مهمة بشكل ذرّي: ملف مؤقت ثم rename (بند 1.8 — قابلة للاختبار).
   @visibleForTesting
   static Future<void> writeJobFile(
-      Directory dir, String id, String snapshot) async {
-    final file = File('${dir.path}/$id.json');
-    // Write to a temp file then rename: a kill mid-write cannot corrupt
-    // the saved job.
-    final tmp = File('${file.path}.tmp');
-    await tmp.writeAsString(snapshot, flush: true);
-    await tmp.rename(file.path);
-  }
+          Directory dir, String id, String snapshot) =>
+      JobRepository.writeJobFile(dir, id, snapshot);
 
   /// يحفظ حالة المهمة (النسخة تُبنى فوراً والكتابة تتسلسل لتفادي التداخل).
   /// كل مهمة بملف خاص: jobs/<id>.json (بند 4).

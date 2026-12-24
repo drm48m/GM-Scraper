@@ -31,4 +31,24 @@
 
 **لم يُمس إطلاقاً:** التأخيرات، `breakEvery`، حد التفاصيل (40)، سياسة المتصفح، منطق استخراج الإيميل، المهام، الإشعارات، الواجهة.
 
-**الخطوة التالية:** M2 — `job_repository.dart` + `cache_repository.dart`.
+
+---
+
+## M2 — 2026-12-24: استخراج الكاش و I/O المهام
+
+| ماذا نُقل | من | إلى |
+|---|---|---|
+| `identityFor`, `applyCache`, `cacheLeads`, `put/get/load/save/clear/size` | `scraper_state.dart` | `lib/state/cache_repository.dart` (53 سطراً) |
+| `docsDir`, `jobsDir`, `writeJobFile` (كتابة ذرية: tmp ثم rename) | `scraper_state.dart` | `lib/state/job_repository.dart` (32 سطراً) |
+
+**كيف:** المنطق نُقل كما هو؛ `scraper_state.dart` احتفظ **بمندوبات رفيعة بنفس الأسماء القديمة** (`_applyCache`, `_cacheLeads`, `_docsDir`, `writeJobFile` static...) فصفر تغيير بأي نقطة استدعاء (Facade).
+
+**نطاق مُعدَّل بقرار مهني (يُسجَّل بصراحة):** `_saveJob` و`_saveJobThrottled` و`_loadJobs` **لم تنتقل الآن** — لأنها ذات حالة عميقة (jobPhase/activeJobId/سلاسل الكتابة/السجل)؛ نقلها قبل تصميم واجهات JobManager = مخاطرة مجانية. تنتقل فعلياً مع **M3** (JobManager) حيث تصمم لها واجهة سليمة. I/O الأوراق وحدها (وهو أصل المخاطرة على البيانات) نُقلت الآن.
+
+**النتيجة:** `scraper_state.dart`: **2301 ← 2270 سطراً**.
+
+**الدليل:** فحوصات آلية (لا أثر لـ`PlaceCache`/`_cache.` بالمفهرس الجديد + الأقواس متوازنة) + اختبارات `test/services_m2_test.dart` (5 اختبارات) + CI أخضر (يُسجَّل أسفله).
+
+**لم يُمس:** `_saveJob`/`_loadJobs` ومنطق المهام والإشعارات والمراحل والواجهة.
+
+**الخطوة التالية:** M3 — `job_manager.dart` + `quota_tracker.dart` (يشمل النقل الفعلي لـ`_saveJob`/`_loadJobs`).
