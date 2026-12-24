@@ -2,6 +2,7 @@
 //
 // اختبارات العوائق B2 / B3 / B5 — TASK CARD #2 (TDD: تُكتب قبل الإصلاح).
 // B2: الإيميلات المحفوظة لا تُفقد عند إعادة الفحص (mutation على _pick).
+//      (TASK CARD #12 + أمر المستخدم: لا قص — تُحسب كل الإيميلات المُجمّعة)
 // B3: حدث التحميل المتأخر للصفحة السابقة لا يكمل التنقّل الجديد.
 // B5: المؤقتات تتوقف عند إغلاق الشاشة (dispose).
 
@@ -30,7 +31,7 @@ void main() {
       expect(got, contains('mine@saved.com'));
       expect(got, contains('owner@saved.com'));
       expect(got.first, 'mine@saved.com'); // المحفوظة أولاً
-      expect(got, hasLength(3)); // 2 محفوظة + أفضل جديد واحد
+      expect(got, hasLength(6)); // 2 محفوظة + 4 جديدة — بلا قص (TASK CARD #12)
     });
 
     test('5 إيميلات محفوظة تبقى كاملة حتى مع 10 إيميلات جديدة', () {
@@ -45,7 +46,7 @@ void main() {
       SiteScanner().collectFromHtml(html, lead);
       final got = lead.emails.split(';').map((e) => e.trim()).toList();
       expect(got, containsAll(['a@s.com', 'b@s.com', 'c@s.com', 'd@s.com', 'e@s.com']));
-      expect(got, hasLength(5)); // لا يقل عن العدد المحفوظ
+      expect(got, hasLength(15)); // 5 محفوظة + 10 جديدة — بلا قص (TASK CARD #12)
     });
 
     test('إعادة فحص بلا جديد تُبقي الإيميل المحفوظ كما هو', () {
