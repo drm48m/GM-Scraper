@@ -22,7 +22,7 @@
 - فحوصات آلية قبل الرفع: لا أثر للمقاطع القديمة بالملف الكبير، وكل الأسماء المستخدمة موجودة، والأقواس متوازنة.
 - اختبارات جديدة `test/services_m1_test.dart` (7 اختبارات) — تُستورد مباشرة من الملفات الجديدة.
 - كل الاختبارات السابقة كما هي (لم يُحذف ولا يُعدَّل اختبار).
-- CI: يُسجَّل رابط التشغيل ونتيجته بعد اكتماله.
+- **CI: run #177 — ✅ success (كل الخطوات، منها Unit tests)** — https://github.com/drm48m/GM-Scraper/actions/runs/51663834989
 
 **الملفات المتأثرة:**
 - جديد: `lib/state/estimate.dart`, `lib/state/job_log.dart`, `lib/state/scrape_settings.dart`, `test/services_m1_test.dart`
