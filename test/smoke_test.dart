@@ -542,7 +542,8 @@ group('parser fixtures', () {
       ]);
       expect(await File('${dir.path}/A.json').readAsString(), '{"id":"A"}');
       expect(await File('${dir.path}/B.json').readAsString(), '{"id":"B"}');
-      await dir.delete(recursive: true);
+      await Future<void>.delayed(const Duration(milliseconds: 400)); // تسوية الكتابات المعلّقة — تحصين تذبذب CI (بطاقة #4)
+    await dir.delete(recursive: true);
     });
 
     test('ترحيل job_state.json: مهمة واحدة ولا يبقى الملف القديم', () async {
@@ -558,13 +559,15 @@ group('parser fixtures', () {
       }));
       final jobsDir = Directory('${dir.path}/jobs')..createSync(recursive: true);
       final s = ScraperState()..debugDocsDir = dir;
+    addTearDown(() => s.dispose());
       await s.init();
       expect(s.jobs.length, 1);
       expect(s.jobQuery, 'مطاعم');
       expect(await File('${dir.path}/job_state.json').exists(), isFalse);
       expect(
           await File('${jobsDir.path}/${s.activeJobId}.json').exists(), isTrue);
-      await dir.delete(recursive: true);
+      await Future<void>.delayed(const Duration(milliseconds: 400)); // تسوية الكتابات المعلّقة — تحصين تذبذب CI (بطاقة #4)
+    await dir.delete(recursive: true);
     });
 
     test('deleteJob تحذف الملفات ولا تعود بعد إعادة التحميل', () async {
@@ -572,6 +575,7 @@ group('parser fixtures', () {
       final dir = await Directory.systemTemp.createTemp('gm_docs');
       final jobsDir = Directory('${dir.path}/jobs')..createSync(recursive: true);
       final s = ScraperState()..debugDocsDir = dir;
+    addTearDown(() => s.dispose());
       expect(await s.createJob('مطاعم', 'غزة', 1), isTrue);
       final id = s.activeJobId;
       // الملفان موجودان فعلاً بالمسار الصحيح قبل الحذف (بند 1).
@@ -583,9 +587,11 @@ group('parser fixtures', () {
       expect(await File('${jobsDir.path}/$id.json').exists(), isFalse);
       expect(await File('${jobsDir.path}/$id.log.json').exists(), isFalse);
       final s2 = ScraperState()..debugDocsDir = dir;
+    addTearDown(() => s2.dispose());
       await s2.init();
       expect(s2.jobs, isEmpty);
-      await dir.delete(recursive: true);
+      await Future<void>.delayed(const Duration(milliseconds: 400)); // تسوية الكتابات المعلّقة — تحصين تذبذب CI (بطاقة #4)
+    await dir.delete(recursive: true);
     });
 
     test('findIncompleteJob: غير مكتملة بنفس الكلمة والمدينة فقط', () {
@@ -624,17 +630,20 @@ group('parser fixtures', () {
       await File('${jobsDir.path}/job_x.log.json')
           .writeAsString(jsonEncode(entries));
       final s = ScraperState()..debugDocsDir = dir;
+    addTearDown(() => s.dispose());
       s.activeJobId = 'job_x';
       await s.loadJob();
       expect(s.activityLog.length, 301); // 300 سطر + سطر الفاصل
       expect(s.activityLog.last.message, contains('أُعيد تشغيل'));
-      await dir.delete(recursive: true);
+      await Future<void>.delayed(const Duration(milliseconds: 400)); // تسوية الكتابات المعلّقة — تحصين تذبذب CI (بطاقة #4)
+    await dir.delete(recursive: true);
     });
 
     test('حد المهام: يُرفض عند الحد ويُسمح بعد حذف واحدة', () async {
       SharedPreferences.setMockInitialValues({});
       final dir = await Directory.systemTemp.createTemp('gm_docs');
       final s = ScraperState()..debugDocsDir = dir;
+    addTearDown(() => s.dispose());
       for (var i = 0; i < kMaxSavedJobs; i++) {
         s.jobs.add(JobMeta(id: 'job_$i', query: 'q', city: 'c', phase: 'done'));
       }
@@ -643,7 +652,8 @@ group('parser fixtures', () {
       await s.deleteJob('job_0');
       expect(await s.createJob('جديد', 'مدينة', 1), isTrue);
       expect(s.jobs.length, kMaxSavedJobs);
-      await dir.delete(recursive: true);
+      await Future<void>.delayed(const Duration(milliseconds: 400)); // تسوية الكتابات المعلّقة — تحصين تذبذب CI (بطاقة #4)
+    await dir.delete(recursive: true);
     });
   });
 
@@ -662,6 +672,7 @@ group('parser fixtures', () {
       SharedPreferences.setMockInitialValues({});
       final dir = await Directory.systemTemp.createTemp('gm_docs');
       final s = ScraperState()..debugDocsDir = dir;
+    addTearDown(() => s.dispose());
       s.running = true;
       s.jobs.add(JobMeta(id: 'a'));
       s.jobs.add(JobMeta(id: 'b'));
@@ -671,7 +682,8 @@ group('parser fixtures', () {
       expect(s.jobs.length, before);
       s.running = false;
       expect(await s.openJob('b'), isTrue);
-      await dir.delete(recursive: true);
+      await Future<void>.delayed(const Duration(milliseconds: 400)); // تسوية الكتابات المعلّقة — تحصين تذبذب CI (بطاقة #4)
+    await dir.delete(recursive: true);
     });
   });
 
