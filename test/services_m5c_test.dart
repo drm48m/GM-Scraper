@@ -25,9 +25,12 @@ void main() {
 
     test('المندوبات على ScraperState تعمل كما هي (واجهة ثابتة)', () async {
       final s = ScraperState();
-      addTearDown(() => s.dispose());
-      expect(s.testNotification(), isA<Future<String>>());
+      // انتظار كامل: future معلّق بعد dispose يكسر الاختبارات التالية.
+      final f = s.testNotification();
+      expect(f, isA<Future<String>>());
       expect(s.notificationState, 'unknown');
+      await f;
+      s.dispose();
     });
   });
 }
