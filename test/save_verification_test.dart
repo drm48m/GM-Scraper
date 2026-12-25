@@ -82,9 +82,29 @@ void main() {
     final dir = await Directory.systemTemp.createTemp('v_save');
     final s = ScraperState()..debugDocsDir = dir;
     addTearDown(() => s.dispose());
-    s.leads.addAll([for (var i = 0; i < 500; i++) makeLead(i)]);
     final sw = Stopwatch();
     final jobsDir = Directory('${dir.path}/jobs')..createSync(recursive: true);
+    // السيناريو (أ): 5 حفظات بلا أي تغيير — المتوقع: كتابة واحدة + 4 تخطيات
+    s.leads.addAll([for (var i = 0; i < 500; i++) makeLead(i)]);
+    await s.debugSaveThrottled('search', 0);
+    final skippedBefore = s.jobManager.debugSkippedSaves;
+    sw.start();
+    for (var i = 0; i < 4; i++) {
+      await s.debugSaveThrottled('search', 0); // بلا تغيير
+    }
+    sw.stop();
+    final tSkipPath = sw.elapsedMicroseconds / 1000.0;
+    final skipped = s.jobManager.debugSkippedSaves - skippedBefore;
+    // السيناريو (ب): تغيّر كل مرة (فهرس مختلف) — يقاس مقابل القديم
+    sw.reset();
+    sw.start();
+    for (var i = 0; i < 5; i++) {
+      await s.debugSaveThrottled('search', 100 + i);
+    }
+    sw.stop();
+    final tNewChanged = sw.elapsedMicroseconds / 1000.0;
+    // القديم (محاكاة): ترميز + كتابة كاملة في كل مرة
+    sw.reset();
     sw.start();
     for (var i = 0; i < 5; i++) {
       final p = payloadOf('search', i, s.leads);
@@ -93,28 +113,21 @@ void main() {
     }
     sw.stop();
     final tOld = sw.elapsedMicroseconds / 1000.0;
-    sw.reset();
-    sw.start();
-    for (var i = 0; i < 5; i++) {
-      await s.debugSaveThrottled('search', i);
-    }
-    sw.stop();
-    final tNew = sw.elapsedMicroseconds / 1000.0;
-    note('PERF full_save_5x_OLD_ms=' + tOld.toStringAsFixed(2));
-    note('PERF full_save_5x_NEW_ms=' + tNew.toStringAsFixed(2));
-    note('PERF skipped_writes=${s.jobManager.debugSkippedSaves}');
-    expect(s.jobManager.debugSkippedSaves, greaterThan(0));
+    note('PERF skip_path_4x_no_change_ms=' + tSkipPath.toStringAsFixed(2));
+    note('PERF skipped_writes=$skipped من 4 (الكتابة تتم مرة واحدة فقط)');
+    note('PERF save_5x_OLD_full_ms=' + tOld.toStringAsFixed(2));
+    note('PERF save_5x_NEW_changed_ms=' + tNewChanged.toStringAsFixed(2));
+    expect(skipped, 4); // التخطي حقيقي: 4 من 4 بلا تغيير
     await Future<void>.delayed(const Duration(milliseconds: 400));
     await dir.delete(recursive: true);
   });
-
   test('V3: الاستعادة الكاملة بعد الإغلاق — 500 شركة بلا فقدان', () async {
     SharedPreferences.setMockInitialValues({});
     final dir = await Directory.systemTemp.createTemp('v_restore');
     final s = ScraperState()..debugDocsDir = dir;
     addTearDown(() => s.dispose());
+    expect(await s.createJob('q', 'c', 1), isTrue); // تنشئ المهمة وتُفرّغ القائمة
     s.leads.addAll([for (var i = 0; i < 500; i++) makeLead(i)]);
-    expect(await s.createJob('q', 'c', 1), isTrue);
     await s.debugSaveThrottled('scan', 12);
     final savedId = s.activeJobId;
     final s2 = ScraperState()..debugDocsDir = dir;
