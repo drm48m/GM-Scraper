@@ -117,7 +117,7 @@
 | M2 | `job_repository.dart` + `cache_repository.dart` | ✅ مكتملة ومُعتمدة (2026-12-24) — CI: `🎉 88 tests passed` (run #181)؛ `_saveJob`/`_loadJobs` انتقالا فعلياً إلى M3 |
 | M3 | `job_manager.dart` + `quota_tracker.dart` | ✅ مكتملة ومُعتمدة (2026-12-24) — CI: `🎉 92 tests passed` (run #184) |
 | M4 | `notification_service.dart` | ✅ مكتملة ومُعتمدة (2026-12-24) — CI: `🎉 95 tests passed` (run #186) |
-| M5 | المراحل الثلاث (9-11) | ✅ M5a (النقل) + M5b جزئي (كلاسات Job/Quota + JobPhase محكمة + ممرات ScrapeUnit) — تبقّى تحويل 4 وحدات بالنمط نفسه (M5c) |
+| M5 | المراحل الثلاث (9-11) | ✅ M5a + M5b مكتملتان ومُعتمدتان (2026-12-25) — CI: `🎉 103 tests passed` (run #192)؛ تبقّى M5c (تحويل 4 وحدات بالنمط نفسه) |
 
 **القاعدة الذهبية لكل مرحلة:** نفس الاختبارات خضراء قبل وبعد (76) + CI أخضر + سطر بهذا الملف + سطر بـ`REPORTS/ARCHITECTURE_CHANGELOG.md`.
 
