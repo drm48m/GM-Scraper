@@ -16,7 +16,9 @@ abstract class ScrapeUnit {
   bool get running => state.running;
   bool get cancelled => state.cancelled;
   bool get _quotaStopped => state._quotaStopped;
+  set _quotaStopped(bool v) => state._quotaStopped = v;
   bool get _haltedByGoogle => state._haltedByGoogle;
+  set _haltedByGoogle(bool v) => state._haltedByGoogle = v;
   List<String> get _jobFileWarnings => state._jobFileWarnings;
   int get withPhone => state.withPhone;
   int get withEmail => state.withEmail;

@@ -1,8 +1,7 @@
 part of 'scraper_state.dart';
 
 // M5c — وحدة الإشعارات ككلاس حقيقي: الجسوم كما هي حرفاً، والحالة عبر
-// ممرات [ScrapeUnit]. استدعاءات الوحدات الأخرى (estimateNow/calibrated)
-// تُسمّى صراحةً عبر state.
+// ممرات [ScrapeUnit].
 
 class NotificationService extends ScrapeUnit {
   NotificationService(super.state);
@@ -16,8 +15,8 @@ class NotificationService extends ScrapeUnit {
       final mins = est == null ? 0 : est.low.inMinutes;
       if (mins > 0) extra = 'باقي ≈ ' + mins.toString() + ' د';
     }
-    final title = _pushTitle();
-    final text = _pushBody(extra: extra);
+    final title = state._pushTitle();
+    final text = state._pushBody(extra: extra);
     final isFinal = !running;
     final now = DateTime.now();
     if (!isFinal) {
@@ -26,7 +25,7 @@ class NotificationService extends ScrapeUnit {
       if (since.inMilliseconds < 2000) {
         // لا يُفقد التحديث: مؤقت واحد يدفع القيمة الأحدث بعد انتهاء
         // الثانيتين (بند 3.1) — الحالة النهائية تُلغيه وتُدفع فوراً.
-        _schedulePush(Duration(milliseconds: 2000 - since.inMilliseconds));
+        state._schedulePush(Duration(milliseconds: 2000 - since.inMilliseconds));
         return;
       }
     }
@@ -183,11 +182,11 @@ class NotificationService extends ScrapeUnit {
 
   /// دفع مؤجَّل واحد للإشعار بعد [delay] (بند 3.1) — يُستبدل بآخر دائماً
   /// ويُلغى كلياً في [dispose] (B5).
-  void _schedulePush(Duration delay) {
+  void state._schedulePush(Duration delay) {
     _pushTimer?.cancel();
     _pushTimer = Timer(delay, () {
       _pushTimer = null;
-      _pushNotification();
+      state._pushNotification();
     });
   }
 

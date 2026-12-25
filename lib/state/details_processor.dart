@@ -7,7 +7,7 @@ class DetailsProcessor extends ScrapeUnit {
 
   Future<void> _phaseEnrich(MapsBrowser browser) async {
     phaseLabel = 'جمع التفاصيل';
-    _memLog('details');
+    state._memLog('details');
     final limit = min(leads.length, settings.maxSites);
     final pending = <int>[
       for (var i = 0; i < limit; i++)
@@ -43,7 +43,7 @@ class DetailsProcessor extends ScrapeUnit {
         // كانت طلباً فعلياً لجوجل، وهذا ما تحميه الحصة (بند 6.3).
         state._recordDetail();
         if (d.blocked) {
-          if (!await _handleBlock(browser)) {
+          if (!await state._handleBlock(browser)) {
             _halted = true;
       _haltedByGoogle = true;
             d = null;
@@ -67,7 +67,7 @@ class DetailsProcessor extends ScrapeUnit {
       }
       if (d.ok) {
         _blockStrikes = 0;
-        _applyDetails(l, d);
+        state._applyDetails(l, d);
         _log('   ' + _iso(l.title),
             phase: 'details',
             chips: [
@@ -87,15 +87,15 @@ class DetailsProcessor extends ScrapeUnit {
       progress = 0.4 + 0.3 * k / pending.length;
       if (k % 5 == 0) await state._saveJobThrottled('enrich', k);
       _notify();
-      if (!await _afterGooglePage()) break;
+      if (!await state._afterGooglePage()) break;
     }
     await state._saveJob('enrich', k);
   }
 
-  void _applyDetails(Lead l, PlaceDetails d) {
+  void state._applyDetails(Lead l, PlaceDetails d) {
     final phone = cleanPhone(d.phone);
     if (phone.isNotEmpty) l.phone = phone;
-    if (d.web.isNotEmpty && !_applySocialWebsite(l, d.web)) {
+    if (d.web.isNotEmpty && !state._applySocialWebsite(l, d.web)) {
       final web = _cleanWeb(d.web);
       if (web.isNotEmpty) l.website = web;
     }
@@ -116,7 +116,7 @@ class DetailsProcessor extends ScrapeUnit {
   /// A "website" that is really a Facebook / Instagram / ... page goes to the
   /// matching social column and is not scanned as a website (scanning the
   /// home page of facebook.com would only collect junk).
-  bool _applySocialWebsite(Lead l, String raw) {
+  bool state._applySocialWebsite(Lead l, String raw) {
     final m = classifySocialUrl(raw);
     if (m == null) return false;
     if (m.url.isNotEmpty) {

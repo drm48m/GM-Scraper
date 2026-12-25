@@ -8,7 +8,7 @@ class SearchCoordinator extends ScrapeUnit {
   Future<void> _phaseSearch(
       MapsClient maps, MapsBrowser browser, int startPoint) async {
     phaseLabel = 'البحث';
-    _memLog('search');
+    state._memLog('search');
     List<double>? center;
     if (jobCity.isNotEmpty) {
       try {
@@ -95,7 +95,7 @@ class SearchCoordinator extends ScrapeUnit {
         // R3.2/AC6: مجموع الأحداث المتجاهلة بالتقرير.
         _debug(browser.navDiagnostics() + '\n');
       }
-      var page = _usable(await _searchWithRetry(browser, url,
+      var page = state._usable(await state._searchWithRetry(browser, url,
           liteQuery: jobQuery + (jobCity.isEmpty ? '' : ' in ' + jobCity)));
       if (page == null) break;
 
@@ -120,7 +120,7 @@ class SearchCoordinator extends ScrapeUnit {
             label: 'ما ظهرت قائمة النتائج — إعادة تحميل الصفحة بعد');
         _log('🔄 إعادة محاولة — انتظار ثم إعادة الجلب', phase: 'search', level: 'warn');
         if (!waited) break;
-        page = _usable(await _searchWithRetry(browser, url,
+        page = state._usable(await state._searchWithRetry(browser, url,
             liteQuery: jobQuery + (jobCity.isEmpty ? '' : ' in ' + jobCity)));
       }
       if (page == null) break;
@@ -146,7 +146,7 @@ class SearchCoordinator extends ScrapeUnit {
         // found yet, or when it happens twice in a row.
         final giveUp = leads.isEmpty || _noFeedStrikes >= 2;
         if (settings.noFeedAction == 'stop' && giveUp) {
-          lastError = _noFeedMessage();
+          lastError = state._noFeedMessage();
           status = 'توقف: ما ظهرت قائمة النتائج';
           _halted = true;
       _haltedByGoogle = true;
@@ -159,11 +159,11 @@ class SearchCoordinator extends ScrapeUnit {
           _noFeedStrikes = 0;
           await state._saveJobThrottled('search', p + 1);
           _notify();
-          if (!await _afterGooglePage()) break;
+          if (!await state._afterGooglePage()) break;
           continue;
         }
         if (giveUp) {
-          lastError = _noFeedMessage();
+          lastError = state._noFeedMessage();
           status = 'توقف: ما ظهرت قائمة النتائج';
           _halted = true;
       _haltedByGoogle = true;
@@ -185,7 +185,7 @@ class SearchCoordinator extends ScrapeUnit {
               page.status == 'nav-error' ||
               page.status == 'page-error' ||
               page.status == 'init-error')) {
-        lastError = _pageStatusMessage(page.status) +
+        lastError = state._pageStatusMessage(page.status) +
             (browser.lastErrorDetail.isEmpty
                 ? ''
                 : ' [${browser.lastErrorDetail}]');
@@ -260,7 +260,7 @@ class SearchCoordinator extends ScrapeUnit {
 
       await state._saveJobThrottled('search', p + 1);
       _notify();
-      if (!await _afterGooglePage()) break;
+      if (!await state._afterGooglePage()) break;
     }
   }
 
@@ -285,7 +285,7 @@ class SearchCoordinator extends ScrapeUnit {
             url, level: 'warn', phase: 'search');
       }
       if (page.status == 'blocked') {
-        if (!await _handleBlock(b)) {
+        if (!await state._handleBlock(b)) {
           _halted = true;
       _haltedByGoogle = true;
           return null;

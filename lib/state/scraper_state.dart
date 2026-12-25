@@ -973,37 +973,25 @@ class ScraperState extends ChangeNotifier {
   late final SiteScanCoordinator siteScanCoordinator = SiteScanCoordinator(this);
 
   // —— مندوبات الوحدات الأربع (الواجهة العامة كما هي تماماً) ——
-  Future<void> _pushNotification({String extra = ''}) =>
-      notifications._pushNotification(extra: extra);
+  Future<void> _pushNotification({String extra = ''}) => notifications._pushNotification(extra: extra);
   Future<void> _startForeground() => notifications._startForeground();
   Future<String> testNotification() => notifications.testNotification();
   void _schedulePush(Duration delay) => notifications._schedulePush(delay);
   String _pushTitle() => notifications._pushTitle();
   String _pushBody({String extra = ''}) => notifications._pushBody(extra: extra);
-  Future<void> _phaseSearch(MapsBrowser b, String q, String city, int grid,
-          int startAt) =>
-      searchCoordinator._phaseSearch(b, q, city, grid, startAt);
+  Future<void> _phaseSearch( MapsClient maps, MapsBrowser browser, int startPoint) => searchCoordinator._phaseSearch(maps, browser, startPoint);
   String _noFeedMessage() => searchCoordinator._noFeedMessage();
-  Future<SearchPage?> _searchWithRetry(MapsBrowser b, String url,
-          {String label = ''}) =>
-      searchCoordinator._searchWithRetry(b, url, label: label);
+  Future<SearchPage?> _searchWithRetry(MapsBrowser b, String url, {String liteQuery = ''}) => searchCoordinator._searchWithRetry(b, url, liteQuery: liteQuery);
   Future<bool> _afterGooglePage() => searchCoordinator._afterGooglePage();
   Future<bool> _handleBlock(MapsBrowser b) => searchCoordinator._handleBlock(b);
   SearchPage? _usable(SearchPage? p) => searchCoordinator._usable(p);
-  String _pageStatusMessage(String st) =>
-      searchCoordinator._pageStatusMessage(st);
-  Future<void> _phaseEnrich(MapsBrowser browser) =>
-      detailsProcessor._phaseEnrich(browser);
-  void _applyDetails(Lead l, PlaceDetails d) =>
-      detailsProcessor._applyDetails(l, d);
-  bool _applySocialWebsite(Lead l, String raw) =>
-      detailsProcessor._applySocialWebsite(l, raw);
-  Future<void> _phaseScan(SiteScanner scanner, MapsBrowser siteBrowser) =>
-      siteScanCoordinator._phaseScan(scanner, siteBrowser);
+  String _pageStatusMessage(String st) => searchCoordinator._pageStatusMessage(st);
+  Future<void> _phaseEnrich(MapsBrowser browser) => detailsProcessor._phaseEnrich(browser);
+  void _applyDetails(Lead l, PlaceDetails d) => detailsProcessor._applyDetails(l, d);
+  bool _applySocialWebsite(Lead l, String raw) => detailsProcessor._applySocialWebsite(l, raw);
+  Future<void> _phaseScan(SiteScanner scanner, MapsBrowser siteBrowser) => siteScanCoordinator._phaseScan(scanner, siteBrowser);
   void _memLog(String phase) => siteScanCoordinator._memLog(phase);
-  String _scanStatusDebug(List<Lead> leads) =>
-      siteScanCoordinator._scanStatusDebug(leads);
-  String _scanErrorsDebug(List<Lead> leads) =>
-      siteScanCoordinator._scanErrorsDebug(leads);
+  String _scanStatusDebug(List<Lead> leads) => siteScanCoordinator._scanStatusDebug(leads);
+  String _scanErrorsDebug(List<Lead> leads) => siteScanCoordinator._scanErrorsDebug(leads);
 
 }

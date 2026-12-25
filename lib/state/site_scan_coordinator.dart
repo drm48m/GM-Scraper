@@ -7,7 +7,7 @@ class SiteScanCoordinator extends ScrapeUnit {
 
   Future<void> _phaseScan(SiteScanner scanner, MapsBrowser siteBrowser) async {
     phaseLabel = 'فحص المواقع';
-    _memLog('scan');
+    state._memLog('scan');
     final limit = min(leads.length, settings.maxSites);
     final todo = <int>[
       for (var i = 0; i < limit; i++)
@@ -49,7 +49,7 @@ class SiteScanCoordinator extends ScrapeUnit {
 
     if (settings.deepScan && !cancelled) {
       phaseLabel = 'فحص عميق';
-      _memLog('scan');
+      state._memLog('scan');
       final deep = <int>[
         for (var i = 0; i < limit; i++)
           if (leads[i].emails.isEmpty &&
@@ -157,7 +157,7 @@ class SiteScanCoordinator extends ScrapeUnit {
   }
 
   /// سطر تشخيصي: استهلاك الذاكرة اللحظي (بند 1).
-  void _memLog(String phase) {
+  void state._memLog(String phase) {
     final mb = (ProcessInfo.currentRss / 1048576).round();
     if (mb > peakRssMb) peakRssMb = mb;
     _log('🧠 الذاكرة: ' + mb.toString() + ' MB', phase: phase);
