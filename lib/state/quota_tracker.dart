@@ -1,9 +1,12 @@
 part of 'scraper_state.dart';
 
-// M3 — استُخرجت وظائف الحصة والقياس من scraper_state.dart كما هي حرفاً.
+// M5b — وحدة الحصة والقياس ككلاس حقيقي (كانت M3 امتداداً): الجسوم كما هي
+// حرفاً، والحالة عبر ممرات [ScrapeUnit] فقط.
 
 /// حصة جوجل (تفاصيل/ساعة) + قياسات المعايرة والتقدير المتبقي.
-extension QuotaTracker on ScraperState {
+class QuotaTracker extends ScrapeUnit {
+  QuotaTracker(super.state);
+
   bool _detailQuotaOk() {
     final limit = settings.hourlyDetailLimit;
     if (limit <= 0) return true;

@@ -921,4 +921,45 @@ class ScraperState extends ChangeNotifier {
             l.address.toLowerCase().contains(k))
         .toList();
   }
+  // ------------------------ الوحدات المستقلة (M5b) ------------------------
+  /// وحدة المهام — كلاس حقيقي مستقل (يُختبر مباشرة: JobManager(state)).
+  late final JobManager jobManager = JobManager(this);
+
+  /// وحدة الحصة والقياس.
+  late final QuotaTracker quotaTracker = QuotaTracker(this);
+
+  // —— مندوبات وحدة المهام (الواجهة العامة كما هي تماماً) ——
+  Future<bool> createJob(String query, String city, int grid) =>
+      jobManager.createJob(query, city, grid);
+  Future<void> deleteJob(String id) => jobManager.deleteJob(id);
+  Future<bool> openJob(String id) => jobManager.openJob(id);
+  Future<void> loadJob({bool logForDoneJob = false}) =>
+      jobManager.loadJob(logForDoneJob: logForDoneJob);
+  Future<void> _loadJobs() => jobManager._loadJobs();
+  Future<void> _saveJob(String phase, int index) =>
+      jobManager._saveJob(phase, index);
+  Future<void> _saveJobThrottled(String phase, int index,
+          {Duration minGap = const Duration(seconds: 5)}) =>
+      jobManager._saveJobThrottled(phase, index, minGap: minGap);
+  Future<void> _migrateLegacyJob() => jobManager._migrateLegacyJob();
+  Future<void> _loadJobLog() => jobManager._loadJobLog();
+  Future<void> _flushLog({bool force = false}) =>
+      jobManager._flushLog(force: force);
+  JobMeta? findIncompleteJob(String query, String city) =>
+      jobManager.findIncompleteJob(query, city);
+  JobMeta? jobById(String id) => jobManager.jobById(id);
+  List<JobMeta> get sortedJobs => jobManager.sortedJobs;
+  List<JobMeta> get incompleteJobs => jobManager.incompleteJobs;
+  List<JobMeta> get savedResultsJobs => jobManager.savedResultsJobs;
+
+  // —— مندوبات وحدة الحصة ——
+  bool _detailQuotaOk() => quotaTracker._detailQuotaOk();
+  void _recordDetail() => quotaTracker._recordDetail();
+  Future<void> _loadDetailTimes() => quotaTracker._loadDetailTimes();
+  void _sampleTime(List<double> bucket, double secs) =>
+      quotaTracker._sampleTime(bucket, secs);
+  bool get calibrated => quotaTracker.calibrated;
+  Estimate? get estimateNow => quotaTracker.estimateNow;
+  DateTime get quotaResumeAt => quotaTracker.quotaResumeAt;
+
 }

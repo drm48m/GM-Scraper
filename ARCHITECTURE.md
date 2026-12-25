@@ -14,9 +14,9 @@
 | التأخيرات والإعدادات | `lib/state/scrape_settings.dart` | ✅ منقول (M1) |
 | سجل النشاط (اللوق) | `lib/state/job_log.dart` | ✅ منقول (M1) |
 | حفظ وقراءة ملفات المهام | `lib/state/job_repository.dart` | ✅ مكتمل (M2 + M3) |
-| إنشاء/حذف/فتح المهام | `lib/state/job_manager.dart` | ✅ منقول (M3) |
+| إنشاء/حذف/فتح المهام | `lib/state/job_manager.dart` | ✅ **كلاس مستقل** (M3 + M5b) |
 | الكاش (ما انحفظ وين) | `lib/state/cache_repository.dart` | ✅ منقول (M2) |
-| حصة جوجل (40 صفحة/ساعة) | `lib/state/quota_tracker.dart` | ✅ منقول (M3) |
+| حصة جوجل (40 صفحة/ساعة) | `lib/state/quota_tracker.dart` | ✅ **كلاس مستقل** (M3 + M5b) |
 | الإشعارات والخدمة الأمامية | `lib/state/notification_service.dart` | ✅ منقول (M4) |
 | مرحلة البحث | `lib/state/search_coordinator.dart` | ✅ منقول (M5a) |
 | مرحلة جمع التفاصيل | `lib/state/details_processor.dart` | ✅ منقول (M5a) |
@@ -117,7 +117,7 @@
 | M2 | `job_repository.dart` + `cache_repository.dart` | ✅ مكتملة ومُعتمدة (2026-12-24) — CI: `🎉 88 tests passed` (run #181)؛ `_saveJob`/`_loadJobs` انتقالا فعلياً إلى M3 |
 | M3 | `job_manager.dart` + `quota_tracker.dart` | ✅ مكتملة ومُعتمدة (2026-12-24) — CI: `🎉 92 tests passed` (run #184) |
 | M4 | `notification_service.dart` | ✅ مكتملة ومُعتمدة (2026-12-24) — CI: `🎉 95 tests passed` (run #186) |
-| M5 | المراحل الثلاث (9-11) | ✅ M5a مكتملة ومُعتمدة (2026-12-24) — CI: run #188 نجاح كامل؛ تبقّى M5b (التقوية: كلاسات + واجهات) |
+| M5 | المراحل الثلاث (9-11) | ✅ M5a (النقل) + M5b جزئي (كلاسات Job/Quota + JobPhase محكمة + ممرات ScrapeUnit) — تبقّى تحويل 4 وحدات بالنمط نفسه (M5c) |
 
 **القاعدة الذهبية لكل مرحلة:** نفس الاختبارات خضراء قبل وبعد (76) + CI أخضر + سطر بهذا الملف + سطر بـ`REPORTS/ARCHITECTURE_CHANGELOG.md`.
 

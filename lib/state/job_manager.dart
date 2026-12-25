@@ -1,12 +1,12 @@
 part of 'scraper_state.dart';
 
-// M3 — استُخرجت وظائف المهام من scraper_state.dart كما هي حرفاً (الجسوم
-// نفسها، بلا أي تغيير سلوكي) — الحالة تبقى بـScraperState، والمنطق هنا.
-// تعديل واحد حرفي فقط: استدعاء `ScraperState.writeJobFile(...)` بالاسم
-// الصريح لأن static الأعضاء لا تُحلّ من داخل extension.
+// M5b — وحدة المهام ككلاس حقيقي (كانت M3 امتداداً): الجسوم كما هي حرفاً،
+// والحالة عبر ممرات [ScrapeUnit] فقط. تُنشأ وتُختبر مستقلة: JobManager(state).
 
 /// منطق دورة حياة المهمة: إنشاء/حذف/فتح/استئناف + حفظ وتحميل ملفات المهام.
-extension JobManager on ScraperState {
+class JobManager extends ScrapeUnit {
+  JobManager(super.state);
+
   /// مهمة جديدة تُنشأ وتضاف للقائمة. false = بلغنا الحد الأقصى.
   /// عامة للاختبار (بند 2.5).
   @visibleForTesting
