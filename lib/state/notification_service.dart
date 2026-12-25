@@ -182,7 +182,7 @@ class NotificationService extends ScrapeUnit {
 
   /// دفع مؤجَّل واحد للإشعار بعد [delay] (بند 3.1) — يُستبدل بآخر دائماً
   /// ويُلغى كلياً في [dispose] (B5).
-  void state._schedulePush(Duration delay) {
+  void _schedulePush(Duration delay) {
     _pushTimer?.cancel();
     _pushTimer = Timer(delay, () {
       _pushTimer = null;
@@ -190,7 +190,7 @@ class NotificationService extends ScrapeUnit {
     });
   }
 
-  String _pushTitle() => pushTitleFor(
+  String _pushTitle() => ScraperState.pushTitleFor(
       running: running,
       cancelled: cancelled,
       halted: _halted,
@@ -198,7 +198,7 @@ class NotificationService extends ScrapeUnit {
       progress: progress);
 
   /// نص الإشعار — [extra] جزء اختياري للوقت المتبقي (بند 6 بمرحلة C2).
-  String _pushBody({String extra = ''}) => pushBodyFor(
+  String _pushBody({String extra = ''}) => ScraperState.pushBodyFor(
       running: running,
       cancelled: cancelled,
       halted: _halted,

@@ -92,7 +92,7 @@ class DetailsProcessor extends ScrapeUnit {
     await state._saveJob('enrich', k);
   }
 
-  void state._applyDetails(Lead l, PlaceDetails d) {
+  void _applyDetails(Lead l, PlaceDetails d) {
     final phone = cleanPhone(d.phone);
     if (phone.isNotEmpty) l.phone = phone;
     if (d.web.isNotEmpty && !state._applySocialWebsite(l, d.web)) {
@@ -116,7 +116,7 @@ class DetailsProcessor extends ScrapeUnit {
   /// A "website" that is really a Facebook / Instagram / ... page goes to the
   /// matching social column and is not scanned as a website (scanning the
   /// home page of facebook.com would only collect junk).
-  bool state._applySocialWebsite(Lead l, String raw) {
+  bool _applySocialWebsite(Lead l, String raw) {
     final m = classifySocialUrl(raw);
     if (m == null) return false;
     if (m.url.isNotEmpty) {

@@ -157,7 +157,7 @@ class SiteScanCoordinator extends ScrapeUnit {
   }
 
   /// سطر تشخيصي: استهلاك الذاكرة اللحظي (بند 1).
-  void state._memLog(String phase) {
+  void _memLog(String phase) {
     final mb = (ProcessInfo.currentRss / 1048576).round();
     if (mb > peakRssMb) peakRssMb = mb;
     _log('🧠 الذاكرة: ' + mb.toString() + ' MB', phase: phase);
