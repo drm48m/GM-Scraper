@@ -109,6 +109,21 @@ abstract class ScrapeUnit {
       state._sleep(d, label: label);
   bool _applyCache(Lead l) => state._applyCache(l);
   String _identityFor(Lead lead) => state._identityFor(lead);
+  // —— تشخيص الفحص العميق (M5c) ——
+  int get deepWithMail => state.deepWithMail;
+  set deepWithMail(int v) => state.deepWithMail = v;
+  int get deepTotal => state.deepTotal;
+  set deepTotal(int v) => state.deepTotal = v;
+  int get peakRssMb => state.peakRssMb;
+  set peakRssMb(int v) => state.peakRssMb = v;
+  int get deepMaxHtmlKb => state.deepMaxHtmlKb;
+  set deepMaxHtmlKb(int v) => state.deepMaxHtmlKb = v;
+  double get deepMaxSecs => state.deepMaxSecs;
+  set deepMaxSecs(double v) => state.deepMaxSecs = v;
+  String _fmtDur(Duration d) => state._fmtDur(d);
+  String _fmt(Duration d) => state._fmt(d);
+  String _phaseName(String p) => state._phaseName(p);
+  void notifyListeners() => state.notifyListeners();
   // ------------------------ ممرات الاستدعاء (tear-offs) ------------------------
   void Function(String msg,
           {String phase, String level, List<String> chips})

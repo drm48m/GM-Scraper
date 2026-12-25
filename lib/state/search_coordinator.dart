@@ -126,7 +126,7 @@ class SearchCoordinator extends ScrapeUnit {
       if (page == null) break;
 
       // بند 1.3: "جوجل فهمتها كـ" — أول منطقة ناجحة فقط.
-      final meta = jobById(activeJobId);
+      final meta = state.jobById(activeJobId);
       if (meta != null && meta.googleInterpretedAs.isEmpty && page.count > 0) {
         final t = await browser.currentTitle();
         meta.googleInterpretedAs = extractInterpretedAs(t);
