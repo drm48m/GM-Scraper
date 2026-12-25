@@ -28,6 +28,7 @@ export 'job_log.dart';
 export 'job_repository.dart';
 export 'scrape_settings.dart';
 
+part 'state_unit.dart';
 part 'job_manager.dart';
 part 'quota_tracker.dart';
 part 'notification_service.dart';
