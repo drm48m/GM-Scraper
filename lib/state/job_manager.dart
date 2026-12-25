@@ -7,6 +7,12 @@ part of 'scraper_state.dart';
 class JobManager extends ScrapeUnit {
   JobManager(super.state);
 
+  /// توقيع آخر حفظ — لتخطي الكتابة عند عدم التغيير (M6/F-01).
+  int _lastSaveSig = 0;
+
+  /// للاختبار: عدد الكتابات المتخطّاة لعدم التغيير.
+  int debugSkippedSaves = 0;
+
   /// مهمة جديدة تُنشأ وتضاف للقائمة. false = بلغنا الحد الأقصى.
   /// عامة للاختبار (بند 2.5).
   @visibleForTesting
@@ -198,12 +204,33 @@ class JobManager extends ScrapeUnit {
     final now = DateTime.now();
     if (now.difference(_lastSaveAt) < minGap) return Future.value();
     _lastSaveAt = now;
+    // M6/F-01: لا كتابة إن لم يتغيّر شيء فعلاً (التوقيع يشمل كل الحقول).
+    final sig = saveSignature(leads, phase, index);
+    if (sig == _lastSaveSig) {
+      debugSkippedSaves++;
+      return Future.value();
+    }
     return _saveJob(phase, index);
+  }
+
+  /// الترميز خارج مؤشر الواجهة — نفس ناتج jsonEncode حرفياً (توافق تام).
+  static Future<String> encodeSnapshot(Map<String, dynamic> payload) =>
+      compute(_encodeJobSnapshot, payload);
+
+  /// توقيع رخيص للتغييرات (M6): يشمل كل حقول الشركات عبر toJson — أرخص
+  /// بكثير من الترميز والكتابة، ويمنع الكتابة الفارغة.
+  static int saveSignature(List<Lead> leads, String phase, int index) {
+    var h = Object.hash(phase, index, leads.length);
+    for (final l in leads) {
+      final j = l.toJson();
+      h = Object.hash(h, Object.hashAll(j.values.map((v) => v?.hashCode ?? 0)));
+    }
+    return h;
   }
 
   /// يحفظ حالة المهمة (النسخة تُبنى فوراً والكتابة تتسلسل لتفادي التداخل).
   /// كل مهمة بملف خاص: jobs/<id>.json (بند 4).
-  Future<void> _saveJob(String phase, int index) {
+  Future<void> _saveJob(String phase, int index) async {
     final prevPhase = jobPhase;
     jobPhase = phase;
     jobIndex = index;
@@ -237,7 +264,8 @@ class JobManager extends ScrapeUnit {
     // التقاط المعرّف قبل أي await — الكتابة للمعرّف الملتقَط لا لحقل
     // activeJobId الذي قد يتغير بين البناء والكتابة (بند 1.1).
     final jobId = activeJobId;
-    final snapshot = jsonEncode({
+    // M6/F-01: الحمولة تُبنى كما هي — ثم الترميز خارج مؤشر الواجهة.
+    final payload = {
       'id': jobId,
       'query': jobQuery,
       'city': jobCity,
@@ -257,7 +285,10 @@ class JobManager extends ScrapeUnit {
       'siteRemaining': meta?.siteRemaining ?? 0,
       'deepRemaining': meta?.deepRemaining ?? 0,
       'leads': leads.map((l) => l.toJson()).toList(),
-    });
+    };
+    // M6/F-01: التوقيع يُحسب قبل الترميز — بنفس البيانات المحفوظة تحديداً.
+    _lastSaveSig = saveSignature(leads, phase, index);
+    final snapshot = await encodeSnapshot(payload);
     _saveChain = _saveChain.then((_) async {
       // منع إحياء مهمة محذوفة: اكتب فقط إن كان المعرّف ما زال بالقائمة (بند 1.5).
       if (jobId.isEmpty || !jobs.any((j) => j.id == jobId)) return;
@@ -283,7 +314,7 @@ class JobManager extends ScrapeUnit {
     if (prevPhase != phase) {
       _flushLog(force: true);
     }
-    return _saveChain;
+    await _saveChain;
   }
 
   /// ترحيل: ملف job_state.json القديم يصير مهمة أولى ثم يُحذف القديم.
@@ -406,3 +437,6 @@ class JobManager extends ScrapeUnit {
   List<JobMeta> get savedResultsJobs =>
       sortedJobs.where((j) => j.phase == 'done').toList();
 }
+
+/// هدف الترميز بالعزل (compute) — دالة عليا قابلة للإرسال.
+String _encodeJobSnapshot(Map<String, dynamic> m) => jsonEncode(m);

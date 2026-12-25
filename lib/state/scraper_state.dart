@@ -939,6 +939,11 @@ class ScraperState extends ChangeNotifier {
   Future<void> _loadJobs() => jobManager._loadJobs();
   Future<void> _saveJob(String phase, int index) =>
       jobManager._saveJob(phase, index);
+  /// للاختبار فقط (M6): استدعاء الحفظ المخفّف مباشرة.
+  @visibleForTesting
+  Future<void> debugSaveThrottled(String phase, int index) =>
+      jobManager._saveJobThrottled(phase, index, minGap: Duration.zero);
+
   Future<void> _saveJobThrottled(String phase, int index,
           {Duration minGap = const Duration(seconds: 5)}) =>
       jobManager._saveJobThrottled(phase, index, minGap: minGap);
