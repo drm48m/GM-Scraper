@@ -66,7 +66,7 @@ abstract class ScrapeUnit {
   void Function(String msg,
           {String phase, String level, List<String> chips})
       get _log => state._log;
-  Future<void> Function({bool force}) get _flushLog => state._flushLog;
+  // ملاحظة: _flushLog دالة داخل JobManager — لا ممر لها هنا (يمنع التعارض).
   Future<Directory> Function() get _jobsDir => state._jobsDir;
   Future<Directory> Function() get _docsDir => state._docsDir;
   void Function() get _notify => state._notify;
