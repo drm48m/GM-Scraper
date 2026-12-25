@@ -1,19 +1,18 @@
 part of 'scraper_state.dart';
 
-// M4 — استُخرجت وظائف الإشعارات والخدمة الأمامية كما هي حرفاً.
-// تعديلان حرفيان فقط: `ScraperState.pushTitleFor(...)` و`ScraperState.pushBodyFor(...)`
-// بالاسم الصريح لأن static الأعضاء لا تُحلّ من داخل extension. الدوال
-// الثابتة نفسها (pushTitleFor/pushBodyFor/describeServiceResult) تبقى
-// بالكلاس للتوافق مع الاختبارات والواجهة.
+// M5c — وحدة الإشعارات ككلاس حقيقي: الجسوم كما هي حرفاً، والحالة عبر
+// ممرات [ScrapeUnit]. استدعاءات الوحدات الأخرى (estimateNow/calibrated)
+// تُسمّى صراحةً عبر state.
 
-/// إشعار الخدمة الأمامية + جدولة الدفع المؤجَّل + الاختبار اليدوي.
-extension NotificationService on ScraperState {
+class NotificationService extends ScrapeUnit {
+  NotificationService(super.state);
+
   /// إشعار الخدمة الأمامية (بند 10): العنوان نسبة والنص حالة + عدّاد إيميلات.
   /// التحديث فقط عند التغيّر وبحد أقصى كل ثانيتين — الحالة النهائية دائماً.
   Future<void> _pushNotification({String extra = ''}) async {
     // بند 3.4: "باقي ≈ N د" بالإشعار — بعد المعايرة فقط.
-    if (extra.isEmpty && calibrated) {
-      final est = estimateNow;
+    if (extra.isEmpty && state.calibrated) {
+      final est = state.estimateNow;
       final mins = est == null ? 0 : est.low.inMinutes;
       if (mins > 0) extra = 'باقي ≈ ' + mins.toString() + ' د';
     }
@@ -192,7 +191,7 @@ extension NotificationService on ScraperState {
     });
   }
 
-  String _pushTitle() => ScraperState.pushTitleFor(
+  String _pushTitle() => pushTitleFor(
       running: running,
       cancelled: cancelled,
       halted: _halted,
@@ -200,7 +199,7 @@ extension NotificationService on ScraperState {
       progress: progress);
 
   /// نص الإشعار — [extra] جزء اختياري للوقت المتبقي (بند 6 بمرحلة C2).
-  String _pushBody({String extra = ''}) => ScraperState.pushBodyFor(
+  String _pushBody({String extra = ''}) => pushBodyFor(
       running: running,
       cancelled: cancelled,
       halted: _halted,

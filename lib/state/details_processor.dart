@@ -1,8 +1,10 @@
 part of 'scraper_state.dart';
 
-// M5a — استُخرج تنسيق مرحلة التفاصيل كما هو حرفاً.
+// M5c — وحدة التفاصيل ككلاس حقيقي: الجسوم كما هي حرفاً.
 
-extension DetailsProcessor on ScraperState {
+class DetailsProcessor extends ScrapeUnit {
+  DetailsProcessor(super.state);
+
   Future<void> _phaseEnrich(MapsBrowser browser) async {
     phaseLabel = 'جمع التفاصيل';
     _memLog('details');
@@ -16,7 +18,7 @@ extension DetailsProcessor on ScraperState {
     var k = 0;
     for (final i in pending) {
       if (cancelled || _halted) break;
-      if (!_detailQuotaOk()) {
+      if (!state._detailQuotaOk()) {
         _halted = true;
       _haltedByGoogle = true;
         _quotaStopped = true; // بند 2.3: توقف لحد الحصة — قابل للاستئناف
@@ -36,10 +38,10 @@ extension DetailsProcessor on ScraperState {
         d = await browser.placeDetails(l.mapsUrl);
         sw.stop();
         // بند 3.3: معايرة زمن التفاصيل (عينة لكل شركة).
-        _sampleTime(_detailSecSamples, sw.elapsedMilliseconds / 1000.0);
+        state._sampleTime(_detailSecSamples, sw.elapsedMilliseconds / 1000.0);
         // كل صفحة تفاصيل حُمّلت تُحسب بالحصة حتى لو تعذّر قراءتها —
         // كانت طلباً فعلياً لجوجل، وهذا ما تحميه الحصة (بند 6.3).
-        _recordDetail();
+        state._recordDetail();
         if (d.blocked) {
           if (!await _handleBlock(browser)) {
             _halted = true;
@@ -83,11 +85,11 @@ extension DetailsProcessor on ScraperState {
       }
       k++;
       progress = 0.4 + 0.3 * k / pending.length;
-      if (k % 5 == 0) await _saveJobThrottled('enrich', k);
+      if (k % 5 == 0) await state._saveJobThrottled('enrich', k);
       _notify();
       if (!await _afterGooglePage()) break;
     }
-    await _saveJob('enrich', k);
+    await state._saveJob('enrich', k);
   }
 
   void _applyDetails(Lead l, PlaceDetails d) {

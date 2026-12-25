@@ -1,8 +1,10 @@
 part of 'scraper_state.dart';
 
-// M5a — استُخرج تنسيق مرحلة البحث كما هو حرفاً.
+// M5c — وحدة تنسيق البحث ككلاس حقيقي: الجسوم كما هي حرفاً.
 
-extension SearchCoordinator on ScraperState {
+class SearchCoordinator extends ScrapeUnit {
+  SearchCoordinator(super.state);
+
   Future<void> _phaseSearch(
       MapsClient maps, MapsBrowser browser, int startPoint) async {
     phaseLabel = 'البحث';
@@ -155,7 +157,7 @@ extension SearchCoordinator on ScraperState {
           // halted. The report still shows how many areas were empty.
           _debug('منطقة ${p + 1}: تخطّي (ما ظهرت القائمة)\n');
           _noFeedStrikes = 0;
-          await _saveJobThrottled('search', p + 1);
+          await state._saveJobThrottled('search', p + 1);
           _notify();
           if (!await _afterGooglePage()) break;
           continue;
@@ -256,7 +258,7 @@ extension SearchCoordinator on ScraperState {
         _noFeedStrikes = 0;
       }
 
-      await _saveJobThrottled('search', p + 1);
+      await state._saveJobThrottled('search', p + 1);
       _notify();
       if (!await _afterGooglePage()) break;
     }

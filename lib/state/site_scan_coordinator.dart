@@ -1,8 +1,10 @@
 part of 'scraper_state.dart';
 
-// M5a — استُخرج تنسيق مرحلة فحص المواقع كما هو حرفاً.
+// M5c — وحدة فحص المواقع ككلاس حقيقي: الجسوم كما هي حرفاً.
 
-extension SiteScanCoordinator on ScraperState {
+class SiteScanCoordinator extends ScrapeUnit {
+  SiteScanCoordinator(super.state);
+
   Future<void> _phaseScan(SiteScanner scanner, MapsBrowser siteBrowser) async {
     phaseLabel = 'فحص المواقع';
     _memLog('scan');
@@ -23,7 +25,7 @@ extension SiteScanCoordinator on ScraperState {
           await scanner.scan(l, withSocials: settings.withSocials);
           sw.stop();
           // بند 3.3: معايرة زمن فحص المواقع.
-          _sampleTime(_siteSecSamples, sw.elapsedMilliseconds / 1000.0);
+          state._sampleTime(_siteSecSamples, sw.elapsedMilliseconds / 1000.0);
         } catch (_) {
           l.fetchStatus = 'error';
         }
@@ -35,7 +37,7 @@ extension SiteScanCoordinator on ScraperState {
         done++;
         progress = 0.7 + 0.2 * done / todo.length;
         status = 'فحص مواقع الشركات ($done من ${todo.length})...';
-        if (done % 5 == 0) await _saveJobThrottled('scan', done);
+        if (done % 5 == 0) await state._saveJobThrottled('scan', done);
         _notify();
       }
     }
@@ -43,7 +45,7 @@ extension SiteScanCoordinator on ScraperState {
     if (todo.isNotEmpty) {
       await Future.wait(List.generate(kSiteScanWorkers, (_) => worker()));
     }
-    await _saveJob('scan', done);
+    await state._saveJob('scan', done);
 
     if (settings.deepScan && !cancelled) {
       phaseLabel = 'فحص عميق';
@@ -88,7 +90,7 @@ extension SiteScanCoordinator on ScraperState {
         sw.stop();
         final secs = sw.elapsedMilliseconds / 1000.0;
         // بند 3.3: معايرة زمن الفحص العميق.
-        _sampleTime(_deepSecSamples, secs);
+        state._sampleTime(_deepSecSamples, secs);
         if (secs > deepMaxSecs) deepMaxSecs = secs;
         final kb = html == null ? 0 : html.length ~/ 1024;
         if (kb > deepMaxHtmlKb) deepMaxHtmlKb = kb;
@@ -138,7 +140,7 @@ extension SiteScanCoordinator on ScraperState {
         // إعادة إنشاء المتصفح كل 5 مواقع (بند 3).
         if (di % 5 == 0) await siteBrowser.dispose();
         progress = 0.9 + 0.1 * di / deep.length;
-        if (di % 5 == 0) await _saveJobThrottled('scan', done + di);
+        if (di % 5 == 0) await state._saveJobThrottled('scan', done + di);
         _notify();
       }
       if (deep.isNotEmpty && !cancelled) {
@@ -150,7 +152,7 @@ extension SiteScanCoordinator on ScraperState {
             phase: 'scan',
             level: deepWithMail > 0 ? 'success' : 'info');
       }
-      await _saveJob('scan', done + di);
+      await state._saveJob('scan', done + di);
     }
   }
 

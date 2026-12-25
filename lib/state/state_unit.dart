@@ -62,6 +62,51 @@ abstract class ScrapeUnit {
   int get _googlePages => state._googlePages;
   set _googlePages(int v) => state._googlePages = v;
 
+  // ------------------------ ممرات إضافية (M5c) ------------------------
+  double get progress => state.progress;
+  set progress(double v) => state.progress = v;
+  String get phaseLabel => state.phaseLabel;
+  set phaseLabel(String v) => state.phaseLabel = v;
+  bool get _halted => state._halted;
+  set _halted(bool v) => state._halted = v;
+  int get _noFeedStrikes => state._noFeedStrikes;
+  set _noFeedStrikes(int v) => state._noFeedStrikes = v;
+  int get _blockStrikes => state._blockStrikes;
+  set _blockStrikes(int v) => state._blockStrikes = v;
+  int get _probesLeft => state._probesLeft;
+  set _probesLeft(int v) => state._probesLeft = v;
+  String get waitLabel => state.waitLabel;
+  set waitLabel(String v) => state.waitLabel = v;
+  DateTime? get waitEndsAt => state.waitEndsAt;
+  set waitEndsAt(DateTime? v) => state.waitEndsAt = v;
+  String get _lastPushTitle => state._lastPushTitle;
+  set _lastPushTitle(String v) => state._lastPushTitle = v;
+  String get _lastPushText => state._lastPushText;
+  set _lastPushText(String v) => state._lastPushText = v;
+  DateTime get _lastPushAt => state._lastPushAt;
+  set _lastPushAt(DateTime v) => state._lastPushAt = v;
+  Timer? get _pushTimer => state._pushTimer;
+  set _pushTimer(Timer? v) => state._pushTimer = v;
+  bool get _pushFailLogged => state._pushFailLogged;
+  set _pushFailLogged(bool v) => state._pushFailLogged = v;
+  String get notificationState => state.notificationState;
+  set notificationState(String v) => state.notificationState = v;
+  DateTime? get notificationCheckedAt => state.notificationCheckedAt;
+  set notificationCheckedAt(DateTime? v) =>
+      state.notificationCheckedAt = v;
+  bool get _serviceHeld => state._serviceHeld;
+  set _serviceHeld(bool v) => state._serviceHeld = v;
+  Random get _rng => state._rng;
+  String cleanPhone(String s) => state.cleanPhone(s);
+  String _cleanWeb(String s) => state._cleanWeb(s);
+  String _cleanAddr(String s) => state._cleanAddr(s);
+  double _ratingNum(Lead l) => state._ratingNum(l);
+  String _iso(String s) => state._iso(s);
+  void _debug(String line) => state._debug(line);
+  Future<bool> _sleep(Duration d, {String? label}) =>
+      state._sleep(d, label: label);
+  bool _applyCache(Lead l) => state._applyCache(l);
+  String _identityFor(Lead lead) => state._identityFor(lead);
   // ------------------------ ممرات الاستدعاء (tear-offs) ------------------------
   void Function(String msg,
           {String phase, String level, List<String> chips})
