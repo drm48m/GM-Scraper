@@ -1,0 +1,375 @@
+part of 'scraper_state.dart';
+
+// M5a — استُخرج تنسيق مرحلة البحث كما هو حرفاً.
+
+extension SearchCoordinator on ScraperState {
+  Future<void> _phaseSearch(
+      MapsClient maps, MapsBrowser browser, int startPoint) async {
+    phaseLabel = 'البحث';
+    _memLog('search');
+    List<double>? center;
+    if (jobCity.isNotEmpty) {
+      try {
+        center = await maps.geocode(jobCity);
+      } catch (_) {
+        center = null;
+      }
+      if (center == null) {
+        lastError =
+            'ما لقيت إحداثيات "$jobCity" — رح أبحث بمنطقة وحدة (نطاق البحث ما رح يتطبق)';
+        status = 'تحذير: ما لقيت المدينة — البحث بمنطقة وحدة';
+        _notify();
+      }
+    }
+
+    final points = <List<double>?>[];
+    if (center == null) {
+      points.add(null);
+    } else {
+      const step = 0.05;
+      final n = jobGrid < 1 ? 1 : jobGrid;
+      for (var i = 0; i < n; i++) {
+        for (var j = 0; j < n; j++) {
+          points.add([
+            center[0] + (i - (n - 1) / 2) * step,
+            center[1] + (j - (n - 1) / 2) * step,
+          ]);
+        }
+      }
+      // Snake order: area 1 -> 2 -> 3 in a row, then back, instead of a random
+      // jump across the city. Google sees the same number of requests either
+      // way, but the movement looks like a person panning the map.
+      if (settings.gridOrder != 'random') {
+        for (var i = 0; i < n; i++) {
+          final row = points.sublist(i * n, i * n + n);
+          if (i.isOdd) {
+            final rev = row.reversed.toList();
+            points.setRange(i * n, i * n + n, rev);
+          }
+        }
+      }
+    }
+
+    // الإحداثيات تثبت المنطقة بدقة؛ صيغة "in المدينة" تدفع جوجل
+    // لإعادة صياغة الاستعلام وتبديل المنطقة — تُستخدم فقط بدون إحداثيات.
+    final searchQuery = (center != null || jobCity.isEmpty)
+        ? jobQuery
+        : jobQuery + ' in ' + jobCity;
+    // Older saved jobs sometimes used the full Maps URL as placeId. Normalize
+    // those identities before comparing new results, otherwise resuming a job
+    // can add the same business a second time under its newer feature id.
+    final seen = <String>{};
+    for (final lead in leads) {
+      final key = _identityFor(lead);
+      if (key.isNotEmpty) {
+        lead.placeId = key;
+        seen.add(key);
+      }
+    }
+
+    final cityMissing = cityNotFound(jobCity, center);
+    _log(
+        cityMissing
+            ? '⚠️ ما انلقت المدينة — بحث بمنطقة وحدة'
+            : 'المدينة: ' +
+                (jobCity.isEmpty ? 'منطقة وحدة' : jobCity) +
+                ' — ' +
+                points.length.toString() +
+                ' منطقة بحث',
+        phase: 'prep',
+        level: cityMissing ? 'warn' : 'info');
+
+    for (var p = startPoint; p < points.length; p++) {
+      if (cancelled || _halted) break;
+      status = 'البحث في خرائط جوجل (منطقة ${p + 1} من ${points.length})...';
+      progress = 0.05 + 0.35 * p / points.length;
+      _notify();
+
+      final pt = points[p];
+      final url = MapsClient.buildSearchUrl(searchQuery,
+          lat: pt?[0], lng: pt?[1], hl: settings.language);
+      if (settings.debugMode) {
+        _debug('url: ' + url + '\n');
+        // R3.2/AC6: مجموع الأحداث المتجاهلة بالتقرير.
+        _debug(browser.navDiagnostics() + '\n');
+      }
+      var page = _usable(await _searchWithRetry(browser, url,
+          liteQuery: jobQuery + (jobCity.isEmpty ? '' : ' in ' + jobCity)));
+      if (page == null) break;
+
+      // The result list sometimes does not render (slow page, layout change).
+      // Wait and retry the same area on the SAME browser session — we never
+      // switch the device User-Agent. How many retries happen, and whether an
+      // empty area is skipped, is controlled from the settings.
+      final maxNoFeedRetries = settings.noFeedAction == 'once' ? 1 : 2;
+      for (var r = 0;
+          page != null &&
+              page.status == 'no-feed' &&
+              r < maxNoFeedRetries &&
+              settings.noFeedAction != 'skip' &&
+              settings.noFeedAction != 'stop';
+          r++) {
+        if (settings.debugMode) {
+          _debug('no-feed — إعادة المحاولة ${r + 1} من $maxNoFeedRetries بعد انتظار\n');
+        }
+        // The failure is deterministic (same page, same layout), so a long
+        // wait does not help: a short pause, then a fresh load of the page.
+        final waited = await _sleep(Duration(seconds: 4 + _rng.nextInt(5)),
+            label: 'ما ظهرت قائمة النتائج — إعادة تحميل الصفحة بعد');
+        _log('🔄 إعادة محاولة — انتظار ثم إعادة الجلب', phase: 'search', level: 'warn');
+        if (!waited) break;
+        page = _usable(await _searchWithRetry(browser, url,
+            liteQuery: jobQuery + (jobCity.isEmpty ? '' : ' in ' + jobCity)));
+      }
+      if (page == null) break;
+
+      // بند 1.3: "جوجل فهمتها كـ" — أول منطقة ناجحة فقط.
+      final meta = jobById(activeJobId);
+      if (meta != null && meta.googleInterpretedAs.isEmpty && page.count > 0) {
+        final t = await browser.currentTitle();
+        meta.googleInterpretedAs = extractInterpretedAs(t);
+      }
+
+      lastPageType = page.status;
+      if ((page.status == 'no-feed' || page.status == 'no-data') &&
+          settings.debugMode &&
+          _probesLeft > 0) {
+        _probesLeft--;
+        _debug('trace: ${browser.searchTrace}\n');
+        _debug('probe(search): ${browser.lastProbe.isNotEmpty ? browser.lastProbe : await browser.probe()}\n');
+      }
+      if (page.status == 'no-feed') {
+        _noFeedStrikes++;
+        // One empty area can be normal (sea, desert). Stop when nothing was
+        // found yet, or when it happens twice in a row.
+        final giveUp = leads.isEmpty || _noFeedStrikes >= 2;
+        if (settings.noFeedAction == 'stop' && giveUp) {
+          lastError = _noFeedMessage();
+          status = 'توقف: ما ظهرت قائمة النتائج';
+          _halted = true;
+      _haltedByGoogle = true;
+          break;
+        }
+        if (giveUp && settings.noFeedAction == 'skip') {
+          // Skip only this area; the job keeps going and is not marked as
+          // halted. The report still shows how many areas were empty.
+          _debug('منطقة ${p + 1}: تخطّي (ما ظهرت القائمة)\n');
+          _noFeedStrikes = 0;
+          await _saveJobThrottled('search', p + 1);
+          _notify();
+          if (!await _afterGooglePage()) break;
+          continue;
+        }
+        if (giveUp) {
+          lastError = _noFeedMessage();
+          status = 'توقف: ما ظهرت قائمة النتائج';
+          _halted = true;
+      _haltedByGoogle = true;
+          break;
+        }
+      }
+      if (page.status == 'consent') {
+        lastError =
+            'جوجل عرضت صفحة موافقة ولم أقدر أتجاوزها — جرّب شبكة ثانية أو افتح خرائط جوجل مرة بالمتصفح';
+        status = 'توقف: صفحة موافقة من جوجل';
+        _halted = true;
+      _haltedByGoogle = true;
+        break;
+      }
+      // إلغاء المستخدم ليس خطأ — لا نُظهر "تعذر تحميل الصفحة" (بند 6.2).
+      if (!cancelled &&
+          (page.status == 'load-error' ||
+              page.status == 'timeout' ||
+              page.status == 'nav-error' ||
+              page.status == 'page-error' ||
+              page.status == 'init-error')) {
+        lastError = _pageStatusMessage(page.status) +
+            (browser.lastErrorDetail.isEmpty
+                ? ''
+                : ' [${browser.lastErrorDetail}]');
+      }
+
+      var found = maps.parseLinks(page.linksJson);
+      if (found.isEmpty && page.status != 'load-error') {
+        found = maps.parseHtmlLinks(await browser.currentHtml());
+      }
+      var fresh = 0;
+      var cached = 0;
+      var dupSkipped = 0;
+      for (final l in found) {
+        final key = _identityFor(l);
+        if (key.isEmpty || !seen.add(key)) {
+          dupSkipped++;
+          continue;
+        }
+        l.placeId = key;
+        if (_applyCache(l)) {
+          cached++;
+        } else {
+          fresh++;
+        }
+        leads.add(l);
+      }
+      freshCount += fresh;
+      cachedCount += cached;
+      _log('📋 منطقة ' +
+          (p + 1).toString() +
+          '/' +
+          points.length.toString() +
+          ': ' +
+          found.length.toString() +
+          ' منشأة — ' +
+          fresh.toString() +
+          ' جديدة، ' +
+          cached.toString() +
+          ' من الكاش (بدون فتح صفحاتها)' +
+          (fresh == 0 && cached > 0 ? ' — جوجل رجّعت أماكن معروفة فقط' : ''),
+          phase: 'search',
+          level: fresh > 0 ? 'success' : 'info');
+      _log('روابط خام ' +
+          page.count.toString() +
+          ' ← فريدة ' +
+          (found.length - dupSkipped).toString() +
+          ' — وقف التمرير: ' +
+          MapsClient.stopReasonText(page.stopReason) +
+          (page.articles >= 0
+              ? ' — بطاقات بالصفحة: ' + page.articles.toString()
+              : ''),
+          phase: 'search');
+      final uniqueCount = found.length - dupSkipped;
+      if (page.articles >= 0 && page.articles - uniqueCount >= 3) {
+        _log('⚠️ بالصفحة ' +
+            page.articles.toString() +
+            ' بطاقة بس انقرا ' +
+            uniqueCount.toString() +
+            ' مكان',
+            phase: 'search',
+            level: 'warn');
+      }
+      if (settings.debugMode) {
+        _debug('--- منطقة ${p + 1} ---\nstatus=${page.status} | raw=${page.count} | unique=' +
+            uniqueCount.toString() +
+            ' | dup=$dupSkipped | fresh=$fresh | cached=$cached | stop=${page.stopReason} | articles=${page.articles}\n');
+      }
+      if (page.status == 'ok') {
+        _blockStrikes = 0;
+        _noFeedStrikes = 0;
+      }
+
+      await _saveJobThrottled('search', p + 1);
+      _notify();
+      if (!await _afterGooglePage()) break;
+    }
+  }
+
+  /// رسالة "ما ظهرت قائمة النتائج" — تخطيط سطح المكتب دائماً.
+  String _noFeedMessage() {
+    return 'ما ظهرت قائمة النتائج (سطح المكتب) — ابعت تقرير التشخيص من الإعدادات > متقدم';
+  }
+
+  Future<SearchPage?> _searchWithRetry(MapsBrowser b, String url,
+      {String liteQuery = ''}) async {
+    // Bounded: a browser that keeps returning the block page must not loop
+    // forever (each `_handleBlock` already waits 10-30 minutes).
+    for (var attempt = 0; attempt < 3 && !cancelled; attempt++) {
+      final page = await b.searchPage(url,
+          isCancelled: () => cancelled, liteQuery: liteQuery);
+      // R3.2: إن انتهت المهلة وكان في أحداث تحميل متجاهلة — سطر warn
+      // فيه رابط آخر حدث مرفوض + رابط الطلب.
+      if (page.status == 'timeout' && b.ignoredLoadEvents > 0) {
+        _log('⚠️ تجاهل حدث تحميل قديم: ' +
+            b.lastIgnoredUrl +
+            ' — الطلب: ' +
+            url, level: 'warn', phase: 'search');
+      }
+      if (page.status == 'blocked') {
+        if (!await _handleBlock(b)) {
+          _halted = true;
+      _haltedByGoogle = true;
+          return null;
+        }
+        continue;
+      }
+      return page;
+    }
+    if (!cancelled) {
+      lastError = 'جوجل رفضت الصفحة أكثر من 3 مرات — أوقفت المحاولة';
+      status = 'توقف: حظر من جوجل';
+      _halted = true;
+      _haltedByGoogle = true;
+    }
+    return null;
+  }
+
+  /// تأخير عشوائي بعد كل صفحة جوجل + استراحة كل N صفحة.
+  Future<bool> _afterGooglePage() async {
+    _googlePages++;
+    final span = max(1, settings.delayMaxMs - settings.delayMinMs + 1);
+    final ms = settings.delayMinMs + _rng.nextInt(span);
+    if (!await _sleep(Duration(milliseconds: ms))) return false;
+    if (settings.breakEvery > 0 && _googlePages % settings.breakEvery == 0) {
+      final secs = 60 + _rng.nextInt(121);
+      return _sleep(Duration(seconds: secs),
+          label: 'استراحة قصيرة لتجنب الحظر —');
+    }
+    return true;
+  }
+
+  /// جوجل طلبت تهدئة: ننتظر 10 دقايق ثم 30، وبعدها نوقف المهمة.
+  /// true = نكمل (بعد الانتظار)، false = نوقف.
+  Future<bool> _handleBlock(MapsBrowser b) async {
+    _blockStrikes++;
+    if (settings.debugMode) {
+      _debug('حظر مؤقت رقم $_blockStrikes\n');
+    }
+    if (_blockStrikes > 2) {
+      lastError =
+          'جوجل ما زالت تحظر الطلبات — توقفت المهمة. بدّل الشبكة (واي فاي/بيانات) ثم اضغط استئناف';
+      status = 'توقف: حظر مؤقت من جوجل';
+      return false;
+    }
+    final minutes = _blockStrikes == 1 ? 10 : 30;
+    lastError = 'جوجل طلبت تهدئة — الانتظار $minutes دقيقة ثم إعادة المحاولة تلقائياً';
+    final ok = await _sleep(Duration(minutes: minutes),
+        label: 'جوجل طلبت تهدئة — انتظار');
+    if (!ok) return false;
+    // A fresh session also resets the fingerprint; if the new browser cannot
+    // be created, stop instead of continuing on a dead one.
+    final restarted = await b.restart();
+    if (!restarted) {
+      lastError = 'تعذر إنشاء جلسة متصفح جديدة — توقفت المهمة. أعد تشغيل التطبيق.';
+      status = 'توقف: تعذر إنشاء الجلسة';
+      return false;
+    }
+    if (!await _sleep(Duration(seconds: 5 + _rng.nextInt(8)))) return false;
+    return true;
+  }
+
+  /// صفحة فيها روابط = صفحة ناجحة مهما كان شكل الخريطة.
+  SearchPage? _usable(SearchPage? p) {
+    if (p != null && p.status == 'no-feed' && p.count > 0) {
+      // CR-5: الحفاظ على stopReason وarticles عند الترقية إلى ok —
+      // سبب وقف التمرير محسوب ولا يُفقد من السجل.
+      return SearchPage('ok', p.linksJson, p.url, p.count,
+          stopReason: p.stopReason, articles: p.articles);
+    }
+    return p;
+  }
+
+  /// Text shown to the user for each page status.
+  String _pageStatusMessage(String st) {
+    switch (st) {
+      case 'init-error':
+        return 'تعذر تشغيل المتصفح المخفي — حدّث Android System WebView من متجر Play ثم أعد المحاولة';
+      case 'timeout':
+        return 'الشبكة بطيئة — صفحة البحث تجاوزت المهلة. جرّب اتصالاً أسرع أو أعد المحاولة';
+      case 'nav-error':
+        return 'فشل تحميل الصفحة (خطأ تنقل) — أعد المحاولة، وحدّث Android System WebView';
+      case 'page-error':
+        return 'جوجل/المتصفح أعادا خطأ تحميل للصفحة';
+      case 'load-error':
+      default:
+        return 'تعذر تحميل صفحة البحث — تأكد من الإنترنت';
+    }
+  }
+}
