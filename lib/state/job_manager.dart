@@ -168,13 +168,7 @@ class JobManager extends ScrapeUnit {
             // M7/الخطأ 16: نسخة .bak قبل التجاهل — لا يختفي ملف بلا أثر.
             try {
               await f.copy('${f.path}.bak');
-            } catch (_) {
-          // M7/الخطأ 16: ملف تالف — احفظ نسخة .bak بدل الاختفاء الصامت.
-          try {
-            await f.copy('${f.path}.bak');
-            _jobFileWarnings.add('⚠️ ملف مهمة تالف (حُفظ .bak): $name');
-          } catch (_) {}
-        }
+            } catch (_) {}
             _jobFileWarnings.add('⚠️ ملف مهمة تالف تم تجاهله (حُفظ .bak): $name');
             continue;
           }
@@ -192,7 +186,13 @@ class JobManager extends ScrapeUnit {
             'withPhone': wp,
             'withEmail': we,
           }));
-        } catch (_) {}
+        } catch (_) {
+          // M7/الخطأ 16: ملف تالف — احفظ نسخة .bak بدل الاختفاء الصامت.
+          try {
+            await f.copy('${f.path}.bak');
+            _jobFileWarnings.add('⚠️ ملف مهمة تالف (حُفظ .bak): $name');
+          } catch (_) {}
+        }
       }
     } catch (_) {}
     // النشطة: أول مهمة غير مكتملة (الأحدث نشاطاً)، وإلا الأحدث.
