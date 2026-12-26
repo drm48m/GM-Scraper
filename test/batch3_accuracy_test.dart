@@ -26,6 +26,7 @@ void main() {
     final home = big('<a href="/%D8%AA%D9%88%D8%A7%D8%B5%D9%84">زر</a>'
         '<a href="/about-us">تواصل معنا</a>');
     await scanner.scan(lead);
+    print('::notice title=debug::opened=' + opened.join(' | '));
     // الكشف هو المطلوب: كل رابط مكتشف يُفتح مرة واحدة على الأقل.
     expect(
         opened.any((u) => u.endsWith('/%D8%AA%D9%88%D8%A7%D8%B5%D9%84')), isTrue,

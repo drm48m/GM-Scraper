@@ -151,9 +151,14 @@ class SiteScanner {
         final text = m.groupCount >= 2 ? (m.group(2) ?? '') : '';
         final decoded = _decodeHref(href);
         final hay = (decoded + ' ' + href + ' ' + text).toLowerCase();
+        // المطابقة تشمل الصيغ المرمّزة بالمئة مباشرة — فلا يفوتنا رابط
+        // عربي حتى لو اختلف سلوك فك الترميز.
+        final encoded = (href + ' ' + text).toLowerCase();
         if (hay.contains('contact') ||
             hay.contains('اتصل') ||
-            hay.contains('تواصل')) {
+            hay.contains('تواصل') ||
+            encoded.contains('%d8%aa%d9%88%d8%a7%d8%b5%d9%84') ||
+            encoded.contains('%d8%a7%d8%aa%d8%b5%d9%84')) {
           candidates.add(href);
           if (!href.startsWith('http') && !href.startsWith('/')) {
             try {
