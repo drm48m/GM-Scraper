@@ -68,6 +68,7 @@ abstract class ScrapeUnit {
   String get cityCenter => state.cityCenter;
   set cityCenter(String v) => state.cityCenter = v;
   List<int> get failedAreas => state.failedAreas;
+  set failedAreas(List<int> v) => state.failedAreas = v;
   double get progress => state.progress;
   set progress(double v) => state.progress = v;
   String get phaseLabel => state.phaseLabel;
