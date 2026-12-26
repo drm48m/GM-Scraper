@@ -141,14 +141,25 @@ class SiteScanner {
     // وتُجمع منها كل الإيميلات — بلا شرط وبلا break.
     {
       final candidates = <String>[];
-      final linkRe = RegExp(r'href="([^"]+)"');
+      // M7/الخطأ 11: يُفحص نص الزر + الرابط بعد فك الترميز (الروابط العربية
+      // مرمّزة بالمئة) + صيغة Uri.resolve للروابط النسبية.
+      final linkRe = RegExp(
+          r'<a\b[^>]*?href="([^"]+)"[^>]*?>([\s\S]{0,120}?)</a>',
+          caseSensitive: false);
       for (final m in linkRe.allMatches(homepage)) {
         final href = m.group(1)!;
-        final low = href.toLowerCase();
-        if (low.contains('contact') ||
-            low.contains('اتصل') ||
-            low.contains('تواصل')) {
+        final text = m.groupCount >= 2 ? (m.group(2) ?? '') : '';
+        final decoded = _decodeHref(href);
+        final hay = (decoded + ' ' + href + ' ' + text).toLowerCase();
+        if (hay.contains('contact') ||
+            hay.contains('اتصل') ||
+            hay.contains('تواصل')) {
           candidates.add(href);
+          if (!href.startsWith('http') && !href.startsWith('/')) {
+            try {
+              candidates.add(Uri.parse(working ?? '').resolve(href).toString());
+            } catch (_) {}
+          }
         }
       }
       candidates.addAll(const [
@@ -292,12 +303,15 @@ class SiteScanner {
 
   /// فك الإيميلات المموّهة: info [at] school.com -> info@school.com
   String _deobfuscate(String html) {
+    // M7/الخطأ 10: "info [at] clinic [dot] com" — تُحذف المسافات حول
+    // الرموز وقت الاستبدال وإلا تبقى "info @ clinic . com" غير مطابقة.
     return html
-        .replaceAll(RegExp(r'\[(at|AT)\]'), '@')
-        .replaceAll(RegExp(r'\((at|AT)\)'), '@')
-        .replaceAll(RegExp(r'\{(at|AT)\}'), '@')
-        .replaceAll(RegExp(r'\[(dot|DOT)\]'), '.')
-        .replaceAll(RegExp(r'\((dot|DOT)\)'), '.');
+        .replaceAll(RegExp(r'\s*\[(at|AT)\]\s*'), '@')
+        .replaceAll(RegExp(r'\s*\((at|AT)\)\s*'), '@')
+        .replaceAll(RegExp(r'\s*\{(at|AT)\}\s*'), '@')
+        .replaceAll(RegExp(r'\s*\[(dot|DOT)\]\s*'), '.')
+        .replaceAll(RegExp(r'\s*\((dot|DOT)\)\s*'), '.')
+        .replaceAll(RegExp(r'\s*\{(dot|DOT)\}\s*'), '.');
   }
 
   String _first(String html, RegExp re, Set<String> blocked) {
@@ -322,6 +336,15 @@ class SiteScanner {
       if (l.contains(b)) return true;
     }
     return false;
+  }
+
+  /// فك ترميز الرابط (الروابط العربية مرمّزة بالمئة) — بلا خطأ إن تعذّر.
+  String _decodeHref(String s) {
+    try {
+      return Uri.decodeComponent(s);
+    } catch (_) {
+      return s;
+    }
   }
 
   String _hostOf(String site) {

@@ -109,7 +109,35 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       return;
     }
     FocusScope.of(context).unfocus();
-    await state.run(_queryCtrl.text, _cityCtrl.text, grid: _grid);
+    // M7/الخطأ 15: مهمة غير مكتملة بنفس البحث بحجم شبكة مختلف — اسأل.
+    var startNew = false;
+    final existing =
+        state.findIncompleteJob(_queryCtrl.text, _cityCtrl.text);
+    if (existing != null && existing.grid != _grid) {
+      final choice = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('في مهمة غير مكتملة بنفس البحث'),
+          content: Text('مهمة شبكة ' +
+              existing.grid.toString() +
+              '×' + existing.grid.toString() +
+              ' (' + existing.totalLeads.toString() +
+              ' نتيجة) — تكمّلها ولا تبدأ مهمة جديدة بشبكة ' +
+              _grid.toString() + '×' + _grid.toString() + '؟'),
+          actions: [
+            TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: const Text('كمّل القديمة')),
+            FilledButton(
+                onPressed: () => Navigator.pop(ctx, true),
+                child: const Text('مهمة جديدة')),
+          ],
+        ),
+      );
+      startNew = choice == true;
+    }
+    await state.run(_queryCtrl.text, _cityCtrl.text,
+        grid: _grid, startNewInstead: startNew);
     if (!mounted) return;
     if (state.consumeLimitReached()) {
       ScaffoldMessenger.of(context).showSnackBar(

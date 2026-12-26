@@ -114,6 +114,27 @@ class SiteScanCoordinator extends ScrapeUnit {
               level: 'warn');
         } else {
           scanner.collectFromHtml(html, l, withSocials: settings.withSocials);
+          // M7/الخطأ 12: مواقع JavaScript — الإيميل غالباً بصفحة التواصل،
+          // والرئيسية وحدها لا تكفي.
+          if (l.emails.isEmpty && !cancelled) {
+            for (final p in const [
+              '/contact',
+              '/contact-us',
+              '/%D8%AA%D9%88%D8%A7%D8%B5%D9%84',
+            ]) {
+              if (l.emails.isNotEmpty || cancelled) break;
+              try {
+                final contactHtml = await siteBrowser
+                    .renderSite(site + p)
+                    .timeout(const Duration(seconds: 30));
+                if (contactHtml != null && contactHtml.length >= 300) {
+                  scanner.collectFromHtml(contactHtml, l,
+                      withSocials: settings.withSocials);
+                }
+              } catch (_) {}
+              await siteBrowser.clearPage();
+            }
+          }
           l.fetchStatus = 'deep';
           l.updateScore();
           if (l.emails.isNotEmpty) {

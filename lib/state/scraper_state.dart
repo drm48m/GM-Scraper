@@ -381,7 +381,10 @@ class ScraperState extends ChangeNotifier {
   // ------------------------------------------------------------------ run ----
 
   Future<void> run(String query, String city,
-      {int grid = 1, String startPhase = 'search', int startIndex = 0}) async {
+      {int grid = 1,
+      String startPhase = 'search',
+      int startIndex = 0,
+      bool startNewInstead = false}) async {
     if (running || query.trim().isEmpty) return;
     final q = stripInvisible(query);
     final c = stripInvisible(city);
@@ -389,10 +392,16 @@ class ScraperState extends ChangeNotifier {
     var isResume = !(startPhase == 'search' && startIndex == 0);
     final existing = findIncompleteJob(q, c);
     if (!isResume && existing != null) {
-      await openJob(existing.id);
-      startPhase = jobPhase;
-      startIndex = jobIndex;
-      isResume = true;
+      if (startNewInstead) {
+        // M7/الخطأ 15: المستخدم اختار مهمة جديدة — القديمة تُلغى (نتائجها
+        // محفوظة بالنتائج المحفوظة) حتى لا تلتبس المهمتان.
+        await cancelJob(existing.id);
+      } else {
+        await openJob(existing.id);
+        startPhase = jobPhase;
+        startIndex = jobIndex;
+        isResume = true;
+      }
     }
     if (!isResume) {
       final created = await createJob(q, c, grid);

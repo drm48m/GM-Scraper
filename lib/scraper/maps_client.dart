@@ -152,9 +152,9 @@ class MapsClient {
         mapsUrl: href,
         category: cardOk ? _categoryFromCard(card, name) : '',
       );
-      final ph = (item['phone'] ?? '').toString().trim().isNotEmpty
-          ? (item['phone'] ?? '').toString().trim()
-          : _phoneFromText(card);
+      // M7/الخطأ 9: الهاتف لا يُؤخذ من نص البطاقة — النص قد يضم بطاقتين
+      // متجاورتين فيصبح الرقم لجار. الهاتف المعتمد من صفحة التفاصيل.
+      final ph = (item['phone'] ?? '').toString().trim();
       if (ph.isNotEmpty) lead.phone = ph;
       final rt2 = (item['rating'] ?? '').toString().trim();
       if (rt2.isNotEmpty) lead.rating = rt2;

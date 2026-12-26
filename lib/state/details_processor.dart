@@ -118,7 +118,8 @@ class DetailsProcessor extends ScrapeUnit {
       final digits = rv.group(0)!.replaceAll(RegExp(r'[^\d]'), '');
       if (digits.isNotEmpty) l.reviewCount = digits;
     }
-    if (l.category.isEmpty && d.category.trim().isNotEmpty) {
+    // M7/الخطأ 9: تصنيف صفحة التفاصيل يغلب دائماً (تصنيف البطاقة مساعد فقط).
+    if (d.category.trim().isNotEmpty) {
       l.category = d.category.trim();
     }
     // M7/الخطأ 2: وصل موقع لشركة كانت معلّمة "بدون موقع" — أفرغ الحالة
