@@ -652,6 +652,23 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                       label: const Text('تقرير التشخيص'),
                     ),
                   ],
+                  // M7/الخطأ 2: إصلاح المهام القديمة — يُعيد النواقص لجمع التفاصيل.
+                  if (!state.running && state.leads.isNotEmpty) ...[
+                    const SizedBox(height: 8),
+                    OutlinedButton.icon(
+                      onPressed: () async {
+                        await state.repairIncompleteDetails();
+                        if (!context.mounted) return;
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(
+                              content:
+                                  Text('أُعيدت النواقص لجمع التفاصيل — استأنف المهمة')),
+                        );
+                      },
+                      icon: const Icon(Icons.build),
+                      label: const Text('أكمل النواقص'),
+                    ),
+                  ],
                   if (state.leads.isNotEmpty && !state.running) ...[
                     const SizedBox(height: 8),
                     OutlinedButton.icon(

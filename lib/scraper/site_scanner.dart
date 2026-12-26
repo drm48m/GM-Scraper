@@ -88,7 +88,9 @@ class SiteScanner {
     lead.scanNote = '';
     var site = lead.website.trim();
     if (site.isEmpty) {
-      lead.fetchStatus = 'no_website';
+      // M7/الخطأ 2: لا تُعلَّم "بدون موقع" إلا إذا جُمعت تفاصيلها فعلاً —
+      // وإلا تبقى فارغة لتُفحص لاحقاً عند وصول الموقع.
+      if (lead.detailsDone) lead.fetchStatus = 'no_website';
       return;
     }
     while (site.endsWith('/')) {
@@ -132,7 +134,6 @@ class SiteScanner {
       lead.scanNote = homeErr;
       return;
     }
-    lead.fetchStatus = 'http';
 
     var pagesTried = 1;
     var pagesOk = 1;
@@ -179,6 +180,9 @@ class SiteScanner {
         await Future.delayed(const Duration(milliseconds: 300));
       }
     }
+    // M7/الخطأ 13: تُكتب الحالة بعد الفحص كاملاً — إغلاق مفاجئ لا يعلّم
+    // شركة "فُحصت" وهي لم تكتمل بعد.
+    lead.fetchStatus = 'http';
     lead.scanNote =
         'صفحات: ' + pagesOk.toString() + '/' + pagesTried.toString();
     lead.emails = _pick(emails, host, pinned);

@@ -37,7 +37,11 @@ class CacheRepository {
     for (final l in leads) {
       // Only cache a place when the site scan actually ran (or was skipped),
       // otherwise the next run would skip its website check.
-      if (l.detailsDone && (l.fetchStatus.isNotEmpty || !scanSites)) {
+      // M7/الخطأ 14: مواقع الـerror (موقع واقع لحظتها) لا تدخل الكاش —
+      // وإلا لن تُفحص بالمهام القادمة 30 يوماً.
+      if (l.detailsDone &&
+          ((l.fetchStatus.isNotEmpty && l.fetchStatus != 'error') ||
+              !scanSites)) {
         _cache.put(l);
       }
     }

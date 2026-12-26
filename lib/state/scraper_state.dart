@@ -496,10 +496,10 @@ class ScraperState extends ChangeNotifier {
             phase: 'scan', level: 'warn');
         // تحرير متصفح الخرائط الثقيل قبل فحص مواقع الشركات (بند 2).
         await browser.dispose();
-        await _phaseScan(scanner, siteBrowser);
+        // M7/الخطأ 1: الفحص المبكر لا يغيّر مرحلة الاستئناف إطلاقاً.
+        await runEarlyScanPreservingPhase(() => _phaseScan(scanner, siteBrowser));
         status = savedStatus;
         lastError = savedError;
-        await _saveJob(jobPhase, jobIndex);
         _log('انتهى الفحص المبكر — أُعيدت رسالة التوقف الأصلية', phase: 'scan');
       }
 
@@ -565,9 +565,18 @@ class ScraperState extends ChangeNotifier {
               lifecycleGaps.toString() +
               '\n');
         }
-        status = 'تم بنجاح ✅ — ${leads.length} نتيجة';
-        progress = 1;
-        await _saveJob('done', 0);
+        // M7/الخطأ 3: بقيت شركات بلا تفاصيل (حد maxSites) — لا تُعلَّم مكتملة.
+        final missing = pendingDetailsCount;
+        if (missing > 0) {
+          status =
+              'ناقص تفاصيل ' + missing.toString() + ' شركة (حد "أقصى عدد شركات": ' + settings.maxSites.toString() + ') — ارفع الحد واستأنف';
+          progress = 0.9;
+          await _saveJob('enrich', jobIndex);
+        } else {
+          status = 'تم بنجاح ✅ — ${leads.length} نتيجة';
+          progress = 1;
+          await _saveJob('done', 0);
+        }
       }
     } catch (e) {
       lastError = 'خطأ غير متوقع: $e';
@@ -575,12 +584,16 @@ class ScraperState extends ChangeNotifier {
       // Point the resume at a phase that still has work. If this run was a
       // resume and it crashed again, resuming at the same phase would restart
       // the same step forever, so an enrich/scan crash falls back to 'search'.
-      final ph = switch (jobPhase) {
-        'search' => 'search',
-        'enrich' => startPhase == 'enrich' ? 'search' : 'enrich',
-        _ => leads.isEmpty ? 'search' : 'scan',
-      };
-      await _saveJob(ph, ph == 'search' ? 0 : jobIndex);
+      // M7/الخطأ 1: أثناء الفحص المبكر نعود للمرحلة المحفوظة قبله.
+      final ph = _earlyScanActive
+          ? _earlyKeepPhase
+          : switch (jobPhase) {
+              'search' => 'search',
+              'enrich' => startPhase == 'enrich' ? 'search' : 'enrich',
+              _ => leads.isEmpty ? 'search' : 'scan',
+            };
+      await _saveJob(ph,
+          _earlyScanActive ? _earlyKeepIndex : (ph == 'search' ? 0 : jobIndex));
     } finally {
       _heartbeat?.cancel();
       _heartbeat = null;
@@ -999,5 +1012,53 @@ class ScraperState extends ChangeNotifier {
   void _memLog(String phase) => siteScanCoordinator._memLog(phase);
   String _scanStatusDebug(List<Lead> leads) => siteScanCoordinator._scanStatusDebug(leads);
   String _scanErrorsDebug(List<Lead> leads) => siteScanCoordinator._scanErrorsDebug(leads);
+
+
+  // ------------------------ M7 — إصلاحات المراجعة (الدفعة 1) ------------------------
+
+  /// عدد الشركات التي تبقّت بلا تفاصيل (لم تُجمع أو فشلت).
+  int get pendingDetailsCount =>
+      leads.where((l) => !l.detailsDone && l.mapsUrl.isNotEmpty).length;
+
+  bool _earlyScanActive = false;
+  String _earlyKeepPhase = 'done';
+  int _earlyKeepIndex = 0;
+
+  /// ينفّذ فحصاً مبكراً للمواقع دون تغيير مرحلة الاستئناف إطلاقاً (الخطأ 1).
+  Future<void> runEarlyScanPreservingPhase(Future<void> Function() scan) async {
+    final keepPhase = jobPhase;
+    final keepIndex = jobIndex;
+    _earlyScanActive = true;
+    _earlyKeepPhase = keepPhase;
+    _earlyKeepIndex = keepIndex;
+    try {
+      await scan();
+    } finally {
+      _earlyScanActive = false;
+      jobPhase = keepPhase;
+      jobIndex = keepIndex;
+    }
+    await _saveJob(keepPhase, keepIndex);
+  }
+
+  /// زر "أكمل النواقص" (الخطأ 2 + استرجاع المهام القديمة): يُفرّغ no_website
+  /// للشركات التي لم تُجمع تفاصيلها بعد ويعيد المهمة لمرحلة التفاصيل.
+  Future<void> repairIncompleteDetails() async {
+    var fixed = 0;
+    for (final l in leads) {
+      if (!l.detailsDone && l.fetchStatus == 'no_website') {
+        l.fetchStatus = '';
+        fixed++;
+      }
+    }
+    if (jobPhase == 'scan' || jobPhase == 'done') {
+      jobPhase = 'enrich';
+      jobIndex = 0;
+    }
+    _log('🔧 أكمل النواقص: ' + fixed.toString() + ' شركة تُعاد لجمع التفاصيل',
+        phase: 'system', level: fixed > 0 ? 'success' : 'info');
+    await _saveJob(jobPhase, jobIndex);
+    _notify();
+  }
 
 }

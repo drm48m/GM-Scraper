@@ -111,6 +111,11 @@ class DetailsProcessor extends ScrapeUnit {
     if (l.category.isEmpty && d.category.trim().isNotEmpty) {
       l.category = d.category.trim();
     }
+    // M7/الخطأ 2: وصل موقع لشركة كانت معلّمة "بدون موقع" — أفرغ الحالة
+    // حتى تُفحص لاحقاً.
+    if (l.website.isNotEmpty && l.fetchStatus == 'no_website') {
+      l.fetchStatus = '';
+    }
   }
 
   /// A "website" that is really a Facebook / Instagram / ... page goes to the

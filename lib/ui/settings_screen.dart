@@ -252,6 +252,13 @@ class SettingsScreen extends StatelessWidget {
                   onPressed: state.running
                       ? null
                       : () async {
+                          final ok = await _confirmClear(
+                              context,
+                              'مسح الكاش؟',
+                              'رح يُمسح الكاش (' +
+                                  state.cacheSize.toString() +
+                                  ' مكان) — والأماكن المجمعة قد تُفحص من جديد.');
+                          if (ok != true) return;
                           await state.clearCache();
                           if (!context.mounted) return;
                           ScaffoldMessenger.of(context).showSnackBar(
@@ -280,6 +287,13 @@ class SettingsScreen extends StatelessWidget {
                 onTap: state.running
                     ? null
                     : () async {
+                        final ok = await _confirmClear(
+                            context,
+                            'مسح النتائج المحفوظة؟',
+                            'رح تُمسح نتائج المهمة الحالية (' +
+                                state.leads.length.toString() +
+                                ' نتيجة) نهائياً.');
+                        if (ok != true) return;
                         await state.clearResults();
                         if (!context.mounted) return;
                         ScaffoldMessenger.of(context).showSnackBar(
@@ -288,6 +302,28 @@ class SettingsScreen extends StatelessWidget {
                       },
               ),
             ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// حوار تأكيد قبل أي مسح (الخطأ 8 — كانت تتمسح بلمسة واحدة).
+  Future<bool?> _confirmClear(
+      BuildContext context, String title, String body) {
+    return showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(title),
+        content: Text(body),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('إلغاء'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('نعم، امسح'),
           ),
         ],
       ),
