@@ -18,13 +18,14 @@ void main() {
   test('M7/11: روابط التواصل — نص الزر + الرابط المرمّز يُكتشفان', () async {
     final opened = <String>[];
     String big(String b) => '<html><body>$b${'x' * 400}</body></html>';
-    final scanner = SiteScanner(fetcher: (url) async {
-      opened.add(url);
-      return (big('<p>page</p>'), '');
-    });
-    final lead = Lead(title: 't', website: 'https://y.com');
     final home = big('<a href="/%D8%AA%D9%88%D8%A7%D8%B5%D9%84">زر</a>'
         '<a href="/about-us">تواصل معنا</a>');
+    final scanner = SiteScanner(fetcher: (url) async {
+      opened.add(url);
+      // الصفحة الرئيسية وحدها تحمل روابط التواصل — بقية الصفحات عامة.
+      return (url == 'https://y.com' ? home : big('<p>page</p>'), '');
+    });
+    final lead = Lead(title: 't', website: 'https://y.com');
     await scanner.scan(lead);
     print('::notice title=debug::opened=' + opened.join(' | '));
     // الكشف هو المطلوب: كل رابط مكتشف يُفتح مرة واحدة على الأقل.
@@ -36,7 +37,8 @@ void main() {
             (u) => u.endsWith('/about-us') || u.endsWith('/%D8%AA%D9%88%D8%A7%D8%B5%D9%84-%D9%85%D8%B9%D9%86%D8%A7')),
         isTrue,
         reason: 'نص الزر "تواصل" يجب أن يكشف الرابط — فُتح: ' + opened.join(', '));
-    expect(opened.length, greaterThanOrEqualTo(9));
+    expect(opened.length, 10,
+        reason: 'الرئيسية + رابط مرمّز + 8 مسارات شائعة (about-us مكرر)');
   });
 
   test('M7/9: الهاتف لا يُؤخذ من نص البطاقة (قد يكون لجار)', () {
