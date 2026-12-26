@@ -8,14 +8,21 @@ class DetailsProcessor extends ScrapeUnit {
   Future<void> _phaseEnrich(MapsBrowser browser) async {
     phaseLabel = 'جمع التفاصيل';
     state._memLog('details');
+    var k = 0;
+    // M7/الخطأ 4: جولتان — الثانية تعيد فقط الشركات الفاشلة (محاولتان).
+    for (var pass = 0; pass < 2; pass++) {
     final limit = min(leads.length, settings.maxSites);
     final pending = <int>[
       for (var i = 0; i < limit; i++)
         if (!leads[i].detailsDone && leads[i].mapsUrl.isNotEmpty) i
     ];
+    if (pending.isEmpty) break;
+    if (pass == 1) {
+      _log('🔄 جولة ثانية: إعادة ' + pending.length.toString() + ' شركة فشلت',
+          phase: 'details', level: 'warn');
+    }
     pending.shuffle(_rng);
 
-    var k = 0;
     for (final i in pending) {
       if (cancelled || _halted) break;
       if (!state._detailQuotaOk()) {
@@ -84,10 +91,13 @@ class DetailsProcessor extends ScrapeUnit {
         l.updateScore();
       }
       k++;
-      progress = 0.4 + 0.3 * k / pending.length;
-      if (k % 5 == 0) await state._saveJobThrottled('enrich', k);
+      progress = 0.4 + 0.3 * k / max(1, limit * 2);
+      // M7/الخطأ 16: حفظ بعد كل شركة (مخفّف 5 ثوانٍ + تخطي غير المتغيّر — M6).
+      await state._saveJobThrottled('enrich', k);
       _notify();
       if (!await state._afterGooglePage()) break;
+    }
+    if (cancelled || _halted) break;
     }
     await state._saveJob('enrich', k);
   }

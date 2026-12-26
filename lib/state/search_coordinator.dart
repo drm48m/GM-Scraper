@@ -16,6 +16,16 @@ class SearchCoordinator extends ScrapeUnit {
       } catch (_) {
         center = null;
       }
+      // M7/الخطأ 7: مركز محفوظ من تشغيل سابق — الاستئناف لا يفقد الشبكة.
+      if (center == null && cityCenter.isNotEmpty) {
+        final parts = cityCenter.split(',');
+        final lat = double.tryParse(parts.isNotEmpty ? parts[0] : '');
+        final lng = double.tryParse(parts.length > 1 ? parts[1] : '');
+        if (lat != null && lng != null) {
+          center = [lat, lng];
+          _log('📍 استخدام إحداثيات المدينة المحفوظة', phase: 'prep');
+        }
+      }
       if (center == null) {
         lastError =
             'ما لقيت إحداثيات "$jobCity" — رح أبحث بمنطقة وحدة (نطاق البحث ما رح يتطبق)';
@@ -24,6 +34,8 @@ class SearchCoordinator extends ScrapeUnit {
       }
     }
 
+    if (center != null) cityCenter = '${center[0]},${center[1]}';
+    final failedAreas = <int>[]; // M7/الخطأ 5: مناطق فشلت — لا تُحسب خالصة.
     final points = <List<double>?>[];
     if (center == null) {
       points.add(null);
@@ -189,6 +201,8 @@ class SearchCoordinator extends ScrapeUnit {
             (browser.lastErrorDetail.isEmpty
                 ? ''
                 : ' [${browser.lastErrorDetail}]');
+        // M7/الخطأ 5: منطقة فشلت تُسجَّل — لا تُحسب "خلصت" بصمت.
+        failedAreas.add(p);
       }
 
       var found = maps.parseLinks(page.linksJson);
@@ -258,9 +272,22 @@ class SearchCoordinator extends ScrapeUnit {
         _noFeedStrikes = 0;
       }
 
+      // M7/الخطأ 6: إلغاء/توقف وسط المنطقة — لا يُحسب الفهرس تالياً.
+      if (cancelled || _halted) {
+        await state._saveJob('search', p);
+        break;
+      }
       await state._saveJobThrottled('search', p + 1);
       _notify();
       if (!await state._afterGooglePage()) break;
+    }
+    // M7/الخطأ 5: مناطق فشلت بعد الجولة — وقفة قابلة للاستئناف لا اكتمال كاذب.
+    if (failedAreas.isNotEmpty && !cancelled && !_halted) {
+      final firstFailed = failedAreas.reduce((a, b) => a < b ? a : b);
+      status = 'توقف: فشل فتح ' + failedAreas.length.toString() +
+          ' منطقة — استأنف لإعادة المحاولة';
+      await state._saveJob('search', firstFailed);
+      _halted = true;
     }
   }
 

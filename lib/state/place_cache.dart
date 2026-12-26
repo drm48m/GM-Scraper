@@ -71,7 +71,11 @@ class PlaceCache {
         for (final e in _items.entries)
           e.key: {'t': e.value.t, 'lead': e.value.lead.toJson()},
       };
-      await f.writeAsString(jsonEncode(out), flush: true);
+      // M7/الخطأ 16: كتابة ذرية (tmp ثم rename) — انقطاع بالنص لا يخرب
+      // الكاش كله بصمت.
+      final tmp = File('${f.path}.tmp');
+      await tmp.writeAsString(jsonEncode(out), flush: true);
+      await tmp.rename(f.path);
     } catch (_) {}
   }
 

@@ -1020,6 +1020,12 @@ class ScraperState extends ChangeNotifier {
   int get pendingDetailsCount =>
       leads.where((l) => !l.detailsDone && l.mapsUrl.isNotEmpty).length;
 
+  /// M7/الخطأ 7: إحداثيات المدينة المحفوظة (lat,lng) — للاستئناف.
+  String cityCenter = '';
+
+  /// M7/الخطأ 5: مناطق البحث التي فشلت (تُعاد بالاستئناف).
+  List<int> failedAreas = [];
+
   bool _earlyScanActive = false;
   String _earlyKeepPhase = 'done';
   int _earlyKeepIndex = 0;

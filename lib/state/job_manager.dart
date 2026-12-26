@@ -98,6 +98,12 @@ class JobManager extends ScrapeUnit {
         jobQuery = (data['query'] ?? '').toString();
         jobCity = (data['city'] ?? '').toString();
         jobGrid = (data['grid'] is int) ? data['grid'] as int : 1;
+        // M7: حقول الاستئناف الآمن (المركز + المناطق الفاشلة).
+        cityCenter = (data['cityCenter'] ?? '').toString();
+        failedAreas = [
+          for (final v in ((data['failedAreas'] ?? []) as List))
+            int.tryParse(v.toString()) ?? 0
+        ];
         jobPhase = (data['phase'] ?? 'done').toString();
         jobIndex = (data['index'] is int) ? data['index'] as int : 0;
         freshCount = (data['freshCount'] is int) ? data['freshCount'] as int : 0;
@@ -159,7 +165,17 @@ class JobManager extends ScrapeUnit {
           // فالملف تالف (بقايا سباق قديم) — يُتجاهل بسطر تحذير ولا يُحذف.
           final innerId = (data['id'] ?? '').toString();
           if (innerId.isNotEmpty && innerId != id) {
-            _jobFileWarnings.add('⚠️ ملف مهمة تالف تم تجاهله: $name');
+            // M7/الخطأ 16: نسخة .bak قبل التجاهل — لا يختفي ملف بلا أثر.
+            try {
+              await f.copy('${f.path}.bak');
+            } catch (_) {
+          // M7/الخطأ 16: ملف تالف — احفظ نسخة .bak بدل الاختفاء الصامت.
+          try {
+            await f.copy('${f.path}.bak');
+            _jobFileWarnings.add('⚠️ ملف مهمة تالف (حُفظ .bak): $name');
+          } catch (_) {}
+        }
+            _jobFileWarnings.add('⚠️ ملف مهمة تالف تم تجاهله (حُفظ .bak): $name');
             continue;
           }
           final leadsList = ((data['leads'] ?? []) as List);
@@ -284,6 +300,8 @@ class JobManager extends ScrapeUnit {
       'detailRemaining': meta?.detailRemaining ?? 0,
       'siteRemaining': meta?.siteRemaining ?? 0,
       'deepRemaining': meta?.deepRemaining ?? 0,
+      'cityCenter': cityCenter,
+      'failedAreas': failedAreas,
       'leads': leads.map((l) => l.toJson()).toList(),
     };
     // M6/F-01: التوقيع يُحسب قبل الترميز — بنفس البيانات المحفوظة تحديداً.
