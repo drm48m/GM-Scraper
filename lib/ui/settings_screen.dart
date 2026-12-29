@@ -245,27 +245,43 @@ class SettingsScreen extends StatelessWidget {
                 },
               ),
               ListTile(
-                title: Text('الكاش: ${state.cacheSize} مكان محفوظ'),
+                title: Text('الكاش: ' +
+                    state.cacheSize.toString() +
+                    ' مكان (' +
+                    (state.cacheBytes / 1024).toStringAsFixed(1) +
+                    ' ك.ب)'),
                 subtitle: const Text(
                     'الأماكن اللي انجمعت قبل ما بتنفتح على جوجل مرة ثانية'),
-                trailing: TextButton(
-                  onPressed: state.running
-                      ? null
-                      : () async {
-                          final ok = await _confirmClear(
-                              context,
-                              'مسح الكاش؟',
-                              'رح يُمسح الكاش (' +
-                                  state.cacheSize.toString() +
-                                  ' مكان) — والأماكن المجمعة قد تُفحص من جديد.');
-                          if (ok != true) return;
-                          await state.clearCache();
-                          if (!context.mounted) return;
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(content: Text('تم مسح الكاش')),
-                          );
-                        },
-                  child: const Text('مسح'),
+                trailing: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    // مراجعة (2026-12) #16: حذف انتقائي لأماكن محددة.
+                    TextButton(
+                      onPressed: state.running
+                          ? null
+                          : () => _manageCacheDialog(context, state),
+                      child: const Text('إدارة'),
+                    ),
+                    TextButton(
+                      onPressed: state.running
+                          ? null
+                          : () async {
+                              final ok = await _confirmClear(
+                                  context,
+                                  'مسح الكاش؟',
+                                  'رح يُمسح الكاش (' +
+                                      state.cacheSize.toString() +
+                                      ' مكان) — والأماكن المجمعة قد تُفحص من جديد.');
+                              if (ok != true) return;
+                              await state.clearCache();
+                              if (!context.mounted) return;
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                const SnackBar(content: Text('تم مسح الكاش')),
+                              );
+                            },
+                      child: const Text('مسح'),
+                    ),
+                  ],
                 ),
               ),
               ListTile(
@@ -363,6 +379,59 @@ class SettingsScreen extends StatelessWidget {
   }
 }
 
+/// مراجعة (2026-12) #16: حوار إدارة الكاش — عرض الأماكن المخزنة وحذف
+/// المحدَّد منها فقط (بلا لمس البقية).
+Future<void> _manageCacheDialog(BuildContext context, ScraperState state) async {
+  final selected = <String>{};
+  final titles = state.cacheTitles;
+  await showDialog(
+    context: context,
+    builder: (ctx) => StatefulBuilder(
+      builder: (ctx, setSt) => AlertDialog(
+        title: Text('إدارة الكاش (' + titles.length.toString() + ' مكان)'),
+        content: SizedBox(
+          width: 340,
+          child: titles.isEmpty
+              ? const Text('الكاش فارغ')
+              : ListView.builder(
+                  shrinkWrap: true,
+                  itemCount: titles.length,
+                  itemBuilder: (_, i) {
+                    final t = titles[i];
+                    return CheckboxListTile(
+                      dense: true,
+                      value: selected.contains(t),
+                      title: Text(t, maxLines: 1, overflow: TextOverflow.ellipsis),
+                      onChanged: (v) => setSt(() {
+                        if (v == true) {
+                          selected.add(t);
+                        } else {
+                          selected.remove(t);
+                        }
+                      }),
+                    );
+                  },
+                ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('إلغاء'),
+          ),
+          TextButton(
+            onPressed: selected.isEmpty
+                ? null
+                : () async {
+                    Navigator.of(ctx).pop();
+                    await state.clearCacheTitles(Set<String>.from(selected));
+                  },
+            child: const Text('حذف المحدَّد'),
+          ),
+        ],
+      ),
+    ),
+  );
+}
 class _Header extends StatelessWidget {
   final String text;
   const _Header(this.text);

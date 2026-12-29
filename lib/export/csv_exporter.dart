@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/services.dart';
@@ -50,13 +51,35 @@ class CsvExporter {
     return buf.toString();
   }
 
-  static String _name(String label) {
+  /// JSON export (مراجعة 2026-12) #11 — نفس منطق CSV: بلا قص ولا فلترة،
+  /// وحذف التكرار بنفس المفتاح.
+  static String buildJson(List<Lead> leads) {
+    final seen = <String>{};
+    final out = <Map<String, dynamic>>[];
+    for (final l in leads) {
+      final key = (l.placeId + '|' + l.phone + '|' + l.emails).toLowerCase();
+      if (!seen.add(key)) continue;
+      // نسخة للتصدير فقط: لا تعدّل بيانات المستخدم الأصلية.
+      final l2 = Lead.fromJson(l.toJson());
+      if (l2.emails.isNotEmpty) {
+        l2.emails = l2.emails
+            .split(';')
+            .map((e) => e.trim())
+            .where((e) => e.isNotEmpty)
+            .join('; ');
+      }
+      out.add(l2.toJson());
+    }
+    return const JsonEncoder.withIndent('  ').convert(out);
+  }
+
+  static String _name(String label, {String ext = 'csv'}) {
     final safe = label
         .trim()
         .replaceAll(RegExp(r'[^A-Za-z0-9\u0600-\u06FF]+'), '_')
         .replaceAll(RegExp(r'_+'), '_');
     final stamp = DateTime.now().millisecondsSinceEpoch.toString();
-    return 'leads_' + (safe.isEmpty ? 'results' : safe) + '_' + stamp + '.csv';
+    return 'leads_' + (safe.isEmpty ? 'results' : safe) + '_' + stamp + '.' + ext;
   }
 
   static String _quote(String v) => '"${v.replaceAll('"', '""')}"';
@@ -94,11 +117,21 @@ class CsvExporter {
   /// as a file, and sharing should not drop another copy into Downloads.
   static Future<String> saveForShare(List<Lead> leads,
       {bool phoneMark = true, String label = ''}) async {
-    final csv = '\uFEFF${build(leads, phoneMark: phoneMark)}';
+    return _writeShare('\uFEFF${build(leads, phoneMark: phoneMark)}',
+        _name(label));
+  }
+
+  /// مراجعة (2026-12) #11: نسخة JSON لورقة المشاركة.
+  static Future<String> saveJsonForShare(List<Lead> leads,
+      {String label = ''}) async {
+    return _writeShare(buildJson(leads), _name(label, ext: 'json'));
+  }
+
+  static Future<String> _writeShare(String content, String name) async {
     final dir = await getTemporaryDirectory();
     final f = File(
-        '${dir.path}/' + _name(label));
-    await f.writeAsString(csv, flush: true);
+        '${dir.path}/' + name);
+    await f.writeAsString(content, flush: true);
     return f.path;
   }
 
@@ -106,8 +139,16 @@ class CsvExporter {
   /// 10+, a file path on older devices).
   static Future<String> save(List<Lead> leads,
       {bool phoneMark = true, String label = ''}) async {
-    final csv = '\uFEFF${build(leads, phoneMark: phoneMark)}';
-    final name = _name(label);
+    return _saveContent('\uFEFF${build(leads, phoneMark: phoneMark)}',
+        _name(label));
+  }
+
+  /// مراجعة (2026-12) #11: حفظ JSON بنفس مسار CSV (MediaStore ثم التنزيلات).
+  static Future<String> saveJson(List<Lead> leads, {String label = ''}) async {
+    return _saveContent(buildJson(leads), _name(label, ext: 'json'));
+  }
+
+  static Future<String> _saveContent(String content, String name) async {
 
     // أندرويد 9 وما قبله: الكتابة المباشرة تحتاج إذن التخزين.
     try {
@@ -133,7 +174,7 @@ class CsvExporter {
           final d = Directory(dir);
           if (!await d.exists()) await d.create(recursive: true);
           final f = File('${d.path}/$name');
-          await f.writeAsString(csv, flush: true);
+          await f.writeAsString(content, flush: true);
           return f.path;
         } catch (_) {}
       }
@@ -142,7 +183,7 @@ class CsvExporter {
     // Last resort: the app's own folder (shareable, not browsable).
     final docs = await getApplicationDocumentsDirectory();
     final f = File('${docs.path}/$name');
-    await f.writeAsString(csv, flush: true);
+    await f.writeAsString(content, flush: true);
     return f.path;
   }
 }

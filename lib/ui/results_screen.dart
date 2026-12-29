@@ -90,6 +90,24 @@ class _ResultsScreenState extends State<ResultsScreen> {
       _snack('تعذرت المشاركة: $e');
     }
   }
+  // مراجعة (2026-12) #11: تصدير JSON بنفس منطق CSV (بلا قص ولا فلترة).
+  Future<void> _json(ScraperState state, {required bool share}) async {
+    if (state.leads.isEmpty) return;
+    final label = state.jobQuery + ' ' + state.jobCity;
+    try {
+      if (share) {
+        final path = await CsvExporter.saveJsonForShare(state.leads, label: label);
+        await Share.shareXFiles([XFile(path)], text: 'نتائج GM Scraper (JSON)');
+      } else {
+        final path = await CsvExporter.saveJson(state.leads, label: label);
+        _snack(CsvExporter.isPublicPath(path)
+            ? 'انحفظ JSON في مجلد Downloads/GM-Scraper'
+            : 'انحفظ JSON داخل مجلد التطبيق — استخدم المشاركة للوصول له');
+      }
+    } catch (e) {
+      _snack('تعذر تصدير JSON: $e');
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -118,6 +136,16 @@ class _ResultsScreenState extends State<ResultsScreen> {
             tooltip: 'حفظ CSV',
             icon: const Icon(Icons.save_alt),
             onPressed: () => _save(state),
+          ),
+          // مراجعة (2026-12) #11: تصدير JSON.
+          PopupMenuButton<bool>(
+            tooltip: 'تصدير JSON',
+            icon: const Icon(Icons.data_object),
+            onSelected: (share) => _json(state, share: share),
+            itemBuilder: (_) => const [
+              PopupMenuItem(value: false, child: Text('حفظ JSON')),
+              PopupMenuItem(value: true, child: Text('مشاركة JSON')),
+            ],
           ),
         ],
       ),

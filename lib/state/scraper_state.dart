@@ -152,6 +152,13 @@ class ScraperState extends ChangeNotifier {
   int _noFeedStrikes = 0;
 
   int get cacheSize => _cacheRepo.size;
+  int get cacheBytes => _cacheRepo.approxBytes;
+  List<String> get cacheTitles => _cacheRepo.cachedTitles();
+  Future<void> clearCacheTitles(Set<String> titles) async {
+    _cacheRepo.removeByTitles(titles);
+    await _cacheRepo.save();
+    notifyListeners();
+  }
   int get withPhone => leads.where((l) => l.phone.isNotEmpty).length;
   int get withEmail => leads.where((l) => l.emails.isNotEmpty).length;
 

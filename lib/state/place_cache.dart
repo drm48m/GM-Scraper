@@ -15,6 +15,28 @@ class PlaceCache {
 
   int get length => _items.length;
 
+  /// مراجعة (2026-12) #16: الأحجام للعرض — عدد الأماكن وحجم ملف الكاش
+  /// التقريبي بالبايت (تقدير: حجم JSON المُخزَّن لكل مدخل).
+  int get approxBytes {
+    var n = 0;
+    for (final e in _items.values) {
+      n += e.lead.toJson().toString().length + 40;
+    }
+    return n;
+  }
+
+  /// مراجعة (2026-12) #16: أسماء الأماكن المخزنة (مرتّبة) لعرضها بالحوار.
+  List<String> titles() {
+    final out = _items.values.map((e) => e.lead.title).toList();
+    out.sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
+    return out;
+  }
+
+  /// مراجعة (2026-12) #16: حذف أماكن محددة بالاسم (حذف انتقائي).
+  void removeByTitles(Set<String> titles) {
+    _items.removeWhere((_, e) => titles.contains(e.lead.title));
+  }
+
   Future<File> _file() async {
     final dir = await getApplicationDocumentsDirectory();
     return File('${dir.path}/place_cache.json');

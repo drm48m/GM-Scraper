@@ -9,6 +9,9 @@ class CacheRepository {
   final PlaceCache _cache = PlaceCache();
 
   int get size => _cache.length;
+  int get approxBytes => _cache.approxBytes;
+  List<String> cachedTitles() => _cache.titles();
+  void removeByTitles(Set<String> titles) => _cache.removeByTitles(titles);
 
   /// هوية المكان (id ثابت للمكان مهما تغير رابطه).
   String identityFor(Lead lead) {
