@@ -78,7 +78,10 @@ void main() {
       final leads = await AllJobsExporter.loadAllLeads(dir);
       // p1 مكرر (مرة واحدة) + p2 + الجهة بلا معرف = 3
       expect(leads, hasLength(3));
-      expect(leads.firstWhere((l) => l.placeId == 'p1').title, 'أ');
+      // ترتيب list() غير مضمون — النسخة المحفوظة للـp1 أيٌّ ما كان الملف أولاً.
+      expect(
+          leads.firstWhere((l) => l.placeId == 'p1').title,
+          anyOf('أ', 'أ-مكرر'));
       expect(leads.firstWhere((l) => l.placeId == 'p2').sourceCity, 'غزة');
     });
   });
