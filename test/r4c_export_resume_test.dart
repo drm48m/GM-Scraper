@@ -22,7 +22,9 @@ void main() {
         ['مطعم', '0599'],
       ]);
       expect(bytes.sublist(0, 4), [0x50, 0x4B, 0x03, 0x04]);
-      expect(bytes.sublist(bytes.length - 2, bytes.length), [0x4B, 0x05]);
+      // توقيع EOCD (0x06054b50) في آخر 22 بايت.
+      expect(bytes.sublist(bytes.length - 22, bytes.length - 18),
+          [0x50, 0x4B, 0x05, 0x06]);
       expect(bytes.length, greaterThan(500));
     });
 
