@@ -26,6 +26,28 @@ class SiteScanner {
     },
   ));
 
+  /// مفتاح موحّد للرابط (مراجعة 2026-12) #2: يمنع فتح نفس الصفحة مرتين
+  /// بصيغ مختلفة (www، شرطة أخيرة، http مقابل https).
+  static String normalizeTargetKey(String url) {
+    var u = url.trim();
+    try {
+      final uri = Uri.parse(u);
+      if (uri.hasScheme) {
+        final host =
+            uri.host.toLowerCase().replaceFirst(RegExp(r'^www\.'), '');
+        var path = uri.path;
+        while (path.endsWith('/')) {
+          path = path.substring(0, path.length - 1);
+        }
+        return 'https://' + host + path + (uri.hasQuery ? '?' + uri.query : '');
+      }
+    } catch (_) {}
+    while (u.endsWith('/')) {
+      u = u.substring(0, u.length - 1);
+    }
+    return u;
+  }
+
   static final RegExp _emailRe =
       RegExp(r'[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}');
   static final RegExp _mailtoRe =
@@ -182,7 +204,11 @@ class SiteScanner {
         final target = p.startsWith('http')
             ? p
             : (p.startsWith('/') ? '$working$p' : '$working/' + p);
-        if (!openedTargets.add(target)) continue; // لا تُفتح نفس الصفحة مرتين
+        // مراجعة (2026-12) #2: مفتاح موحّد — نفس الصفحة بروابط مختلفة
+        // (www / شرطة أخيرة / http مقابل https) تُفتح مرة واحدة فقط.
+        if (!openedTargets.add(normalizeTargetKey(target))) {
+          continue;
+        }
         try {
           final res = await _fetch(target);
           pagesTried++;

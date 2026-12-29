@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'dart:math';
 
+import 'package:flutter/foundation.dart' show compute;
+
 import 'package:dio/dio.dart';
 
 import '../core/selectors.dart';
@@ -75,13 +77,32 @@ class MapsClient {
     return 'https://www.google.com/maps/search/$q$at?entry=ttu$lang';
   }
 
+  // مراجعة (2026-12) [F-04]: كل التعبيرات النمطية مبنية static مرة واحدة —
+  // لا إعادة بناء مع كل استدعاء (كان يصل إلى 14 بناءً لكل صفحة).
+  static final RegExp _fidRe = RegExp(r'!1s(0x[0-9a-fA-F]+:0x[0-9a-fA-F]+)');
+  static final RegExp _latLngRe = RegExp(r'!3d(-?\d+\.\d+)!4d(-?\d+\.\d+)');
+  static final RegExp _phoneRe = RegExp(r'\+\d[\d \s()\-]{8,}\d');
+  static final RegExp _wsRe = RegExp(r'\s');
+  static final RegExp _wsPlusRe = RegExp(r'\s+');
+  static final RegExp _placeHrefRe = RegExp(r'href="([^"]*/maps/place/[^"]+)"');
+  static final RegExp _placeNameRe = RegExp(r'/maps/place/([^/?@]+)');
+  static final RegExp _fidBareRe = RegExp(r'0x[0-9a-fA-F]+:0x[0-9a-fA-F]+');
+  static final RegExp _quotedRe = RegExp(r'"([^"]{3,90})"');
+  static final RegExp _letterRe = RegExp(r'\p{L}', unicode: true);
+  static final RegExp _pctRe = RegExp(r'%[0-9A-Fa-f]{2}');
+  static final RegExp _cssDashRe =
+      RegExp(r'^[A-Za-z][A-Za-z0-9]*-[A-Za-z0-9]*\d[A-Za-z0-9]*$');
+  static final RegExp _cssCamelRe =
+      RegExp(r'^(font|text|section|header|title|button)[A-Z][A-Za-z]+$');
+  static final RegExp _tokenRe = RegExp(r'^[A-Za-z0-9_-]+$');
+
   /// Stable identity of a place. Prefers Google's feature id (0x..:0x..),
   /// then the place coordinates, then the normalized name.
   static String placeKey(String href, String name) {
-    final f = RegExp(r'!1s(0x[0-9a-fA-F]+:0x[0-9a-fA-F]+)').firstMatch(href);
+    final f = _fidRe.firstMatch(href);
     if (f != null) return f.group(1)!.toLowerCase();
     final n = name.toLowerCase().trim();
-    final c = RegExp(r'!3d(-?\d+\.\d+)!4d(-?\d+\.\d+)').firstMatch(href);
+    final c = _latLngRe.firstMatch(href);
     if (c != null) return '$n|${c.group(1)},${c.group(2)}';
     return n;
   }
@@ -89,8 +110,8 @@ class MapsClient {
   /// Parses the JSON produced by the links script in the WebView.
   /// رقم هاتف دولي من نص حر.
   String _phoneFromText(String text) {
-    final m = RegExp(r'\+\d[\d \s()\-]{8,}\d').firstMatch(text);
-    return m == null ? '' : m.group(0)!.replaceAll(RegExp(r'\s'), '');
+    final m = _phoneRe.firstMatch(text);
+    return m == null ? '' : m.group(0)!.replaceAll(_wsRe, '');
   }
 
   /// النص العربي لسبب وقف تمرير قائمة النتائج (بند 7.1).
@@ -166,9 +187,17 @@ class MapsClient {
   }
 
   /// Fallback: pull place links straight from raw page HTML.
-  List<Lead> parseHtmlLinks(String html) {
-    final out = <String, Lead>{};
-    final re = RegExp(r'href="([^"]*/maps/place/[^"]+)"');
+  List<Lead> parseHtmlLinks(String html) => rowsToLeads(parseHtmlLinkRows(html));
+
+  /// نفس parseHtmlLinks لكن على isolate منفصل (F-02) — لا تحجب الواجهة.
+  Future<List<Lead>> parseHtmlLinksAsync(String html) async =>
+      rowsToLeads(await compute<String, List<Map<String, String>>>(
+          parseHtmlLinkRows, html));
+
+  /// صفوف خام {id,title,url} — تصلح للإرسال بين العزلات.
+  static List<Map<String, String>> parseHtmlLinkRows(String html) {
+    final out = <String, Map<String, String>>{};
+    final re = _placeHrefRe;
     for (final m in re.allMatches(html)) {
       final rawHref = m.group(1)!.replaceAll('&amp;', '&');
       final uri = Uri.tryParse(rawHref);
@@ -185,34 +214,43 @@ class MapsClient {
       final name = _nameFromHref(href);
       if (!_isRealName(name)) continue;
       final key = placeKey(href, name);
-      out.putIfAbsent(
-        key,
-        () => Lead(title: name, placeId: key, mapsUrl: href),
-      );
+      out.putIfAbsent(key, () => {'id': key, 'title': name, 'url': href});
     }
     return out.values.toList();
   }
 
+  /// يبني Lead من الصفوف على الخيط الرئيسي.
+  static List<Lead> rowsToLeads(List<Map<String, String>> rows) => [
+        for (final r in rows)
+          Lead(title: r['title']!, placeId: r['id']!, mapsUrl: r['url']!),
+      ];
+
   static String _nameFromHref(String href) {
-    final m = RegExp(r'/maps/place/([^/?@]+)').firstMatch(href);
+    final m = _placeNameRe.firstMatch(href);
     if (m == null) return '';
     var n = m.group(1)!.replaceAll('+', ' ');
     try {
       n = Uri.decodeComponent(n);
     } catch (_) {}
-    return n.trim().replaceAll(RegExp(r'\s+'), ' ');
+    return n.trim().replaceAll(_wsPlusRe, ' ');
   }
 
   /// خطة قوية لصفحة "lite map-search": تستخرج الأسماء قرب معرفات
   /// الميزات (0x..:0x..) حتى لو لم توجد روابط /maps/place/ — تعمل
   /// حتى عندما تُخفي جوجل قائمة النتائج على الجوال.
-  String liteLinksFromHtml(String html) {
+  String liteLinksFromHtml(String html) => liteLinksFromHtmlStatic(html);
+
+  /// نفس liteLinksFromHtml على isolate منفصل (F-02).
+  Future<String> liteLinksFromHtmlAsync(String html) =>
+      compute<String, String>(liteLinksFromHtmlStatic, html);
+
+  static String liteLinksFromHtmlStatic(String html) {
     var text = html;
     text = text.replaceAll(r'\/', '/').replaceAll(r'\"', '"');
     final out = <Map<String, String>>[];
     final seen = <String>{};
-    final fidRe = RegExp(r'0x[0-9a-fA-F]+:0x[0-9a-fA-F]+');
-    final nameRe = RegExp(r'"([^"]{3,90})"');
+    final fidRe = _fidBareRe;
+    final nameRe = _quotedRe;
     for (final m in fidRe.allMatches(text)) {
       final fid = m.group(0)!;
       if (!seen.add(fid.toLowerCase())) continue;
@@ -247,9 +285,9 @@ class MapsClient {
     return jsonEncode(out);
   }
 
-  bool _isRealName(String s) {
+  static bool _isRealName(String s) {
     if (s.length < 2 || s.length > 90) return false;
-    if (!RegExp(r'\p{L}', unicode: true).hasMatch(s)) return false;
+    if (!_letterRe.hasMatch(s)) return false;
     final low = s.toLowerCase();
     if (low == 'null' ||
         low == 'undefined' ||
@@ -263,21 +301,20 @@ class MapsClient {
     if (s.contains('=') || low.contains('function') || low.contains('window.')) {
       return false;
     }
-    if (RegExp(r'%[0-9A-Fa-f]{2}').hasMatch(s)) return false;
+    if (_pctRe.hasMatch(s)) return false;
     if (_looksLikeCssClass(s)) return false;
     return true;
   }
 
   /// Rejects things like "VfPpkd-Djsh7e" or "fontBodyMedium" but keeps real
   /// names such as "KFC", "IKEA", "7-Eleven", "PlayStation".
-  bool _looksLikeCssClass(String s) {
+  static bool _looksLikeCssClass(String s) {
     if (s.contains(' ')) return false;
     if (s.length >= 8 &&
-        RegExp(r'^[A-Za-z][A-Za-z0-9]*-[A-Za-z0-9]*\d[A-Za-z0-9]*$').hasMatch(s)) {
+        _cssDashRe.hasMatch(s)) {
       return true;
     }
-    if (RegExp(r'^(font|text|section|header|title|button)[A-Z][A-Za-z]+$')
-        .hasMatch(s)) {
+    if (_cssCamelRe.hasMatch(s)) {
       return true;
     }
     var transitions = 0;
@@ -288,7 +325,7 @@ class MapsClient {
       final upper = b >= 65 && b <= 90;
       if (lower && upper) transitions++;
     }
-    return transitions >= 3 && RegExp(r'^[A-Za-z0-9_-]+$').hasMatch(s);
+    return transitions >= 3 && _tokenRe.hasMatch(s);
   }
 
   /// The category line is the first short line of the card that is not the

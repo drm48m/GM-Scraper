@@ -207,7 +207,7 @@ class SearchCoordinator extends ScrapeUnit {
 
       var found = maps.parseLinks(page.linksJson);
       if (found.isEmpty && page.status != 'load-error') {
-        found = maps.parseHtmlLinks(await browser.currentHtml());
+    found = await maps.parseHtmlLinksAsync(await browser.currentHtml());
       }
       var fresh = 0;
       var cached = 0;

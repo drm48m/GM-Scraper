@@ -580,6 +580,10 @@ return JSON.stringify({url:location.href.slice(0,160),title:document.title,place
 
   String get lastErrorDetail => _lastErrorDetail;
 
+  /// مراجعة (2026-12) #4 (عامة للاختبار): المنافذ المسموحة 80/443 والافتراضي.
+  static bool hasAllowedNavPort(Uri uri) =>
+      !uri.hasPort || uri.port == 80 || uri.port == 443;
+
   /// Validate top-level browser navigations before allowing them.
   /// DNS failures are rejected rather than treated as safe.
   Future<bool> _isAllowedNavigation(String rawUrl) async {
@@ -590,6 +594,9 @@ return JSON.stringify({url:location.href.slice(0,160),title:document.title,place
         uri.userInfo.isNotEmpty) {
       return false;
     }
+
+    // مراجعة (2026-12) #4: منافذ غير قياسية مرفوضة — 80 و 443 والافتراضي فقط.
+    if (!hasAllowedNavPort(uri)) return false;
 
     // Known-good Google hosts: skip the DNS round-trip entirely.
     final fastHost = uri.host.toLowerCase();
@@ -953,7 +960,7 @@ return JSON.stringify({url:location.href.slice(0,160),title:document.title,place
         _t('state-probe:' + await _js(_stateProbeJs));
         final stateStr = await _stateText();
         if (stateStr.length > 200) {
-          links = MapsClient().liteLinksFromHtml(stateStr);
+          links = await MapsClient().liteLinksFromHtmlAsync(stateStr);
           count = _linksCount(links);
         }
         _t('state:links=' + count.toString());
@@ -972,7 +979,7 @@ return JSON.stringify({url:location.href.slice(0,160),title:document.title,place
         links = _linksFromRawHtml(raw);
         count = _linksCount(links);
         if (count == 0) {
-          links = MapsClient().liteLinksFromHtml(raw);
+          links = await MapsClient().liteLinksFromHtmlAsync(raw);
           count = _linksCount(links);
         }
       }
