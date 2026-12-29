@@ -126,7 +126,7 @@ class MapsClient {
       case 'cancelled':
         return 'أُلغي';
       case 'max-rounds':
-        return 'الحد الأقصى 25 جولة';
+        return 'الحد الأقصى 60 جولة';
       default:
         return r;
     }

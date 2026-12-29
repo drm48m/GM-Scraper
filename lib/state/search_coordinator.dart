@@ -2,6 +2,30 @@ part of 'scraper_state.dart';
 
 // M5c — وحدة تنسيق البحث ككلاس حقيقي: الجسوم كما هي حرفاً.
 
+/// 4أ-1 (عامة للاختبار): ربعيات المنطقة المزدحمة — المركز ± نصف قطر
+/// (ربع خطوة الشبكة 0.05). عمق واحد فقط — لا انفجار للطلبات.
+List<List<double>> splitQuadrants(List<double> center) {
+  const d = 0.0125;
+  return [
+    [center[0] - d, center[1] - d],
+    [center[0] - d, center[1] + d],
+    [center[0] + d, center[1] - d],
+    [center[0] + d, center[1] + d],
+  ];
+}
+
+/// 4أ-1 (عامة للاختبار): هل المنطقة مزدحمة وتستحق التقسيم؟
+/// الإشارة الوحيدة الموثوقة: التمرير بلغ حدّه والنتائج ما زالت تأتي
+/// (max-rounds)، أو عدد النتائج قارب حد جوجل (~60).
+bool shouldSplitArea({
+  required String status,
+  required String stopReason,
+  required int count,
+}) {
+  if (status != 'ok') return false;
+  return stopReason == 'max-rounds' || count >= 50;
+}
+
 class SearchCoordinator extends ScrapeUnit {
   SearchCoordinator(super.state);
 
@@ -97,6 +121,7 @@ class SearchCoordinator extends ScrapeUnit {
 
     // R4: خطوة مسطّحة = (كلمة × منطقة) — الاستئناف يبدأ من الخطوة المحفوظة.
     final totalSteps = keywords.length * points.length;
+    var stopAll = false;
     for (var g = startPoint; g < totalSteps; g++) {
       if (cancelled || _halted) break;
       final kwIdx = g ~/ points.length;
@@ -120,7 +145,12 @@ class SearchCoordinator extends ScrapeUnit {
       final searchQuery = (center != null || jobCity.isEmpty)
           ? kw
           : kw + ' in ' + jobCity;
-      final pt = points[p];
+      // 4أ-1: النقطة الأساسية أولاً — والربعيات تُضاف فقط إذا كانت
+      // المنطقة مزدحمة (انظر shouldSplitArea). عمق واحد فقط.
+      final subPts = <List<double>?>[points[p]];
+      for (var si = 0; si < subPts.length; si++) {
+        if (cancelled || _halted) break;
+        final pt = subPts[si];
       final url = MapsClient.buildSearchUrl(searchQuery,
           lat: pt?[0], lng: pt?[1], hl: settings.language);
       if (settings.debugMode) {
@@ -130,7 +160,10 @@ class SearchCoordinator extends ScrapeUnit {
       }
       var page = state._usable(await state._searchWithRetry(browser, url,
           liteQuery: kw + (jobCity.isEmpty ? '' : ' in ' + jobCity)));
-      if (page == null) break;
+      if (page == null) {
+        stopAll = true;
+        break;
+      }
 
       // The result list sometimes does not render (slow page, layout change).
       // Wait and retry the same area on the SAME browser session — we never
@@ -156,7 +189,10 @@ class SearchCoordinator extends ScrapeUnit {
         page = state._usable(await state._searchWithRetry(browser, url,
             liteQuery: kw + (jobCity.isEmpty ? '' : ' in ' + jobCity)));
       }
-      if (page == null) break;
+      if (page == null) {
+        stopAll = true;
+        break;
+      }
 
       // بند 1.3: "جوجل فهمتها كـ" — أول منطقة ناجحة فقط.
       final meta = state.jobById(activeJobId);
@@ -183,6 +219,7 @@ class SearchCoordinator extends ScrapeUnit {
           status = 'توقف: ما ظهرت قائمة النتائج';
           _halted = true;
       _haltedByGoogle = true;
+          stopAll = true;
           break;
         }
         if (giveUp && settings.noFeedAction == 'skip') {
@@ -192,7 +229,10 @@ class SearchCoordinator extends ScrapeUnit {
           _noFeedStrikes = 0;
           await state._saveJobThrottled('search', g + 1);
           _notify();
-          if (!await state._afterGooglePage()) break;
+          if (!await state._afterGooglePage()) {
+            stopAll = true;
+            break;
+          }
           continue;
         }
         if (giveUp) {
@@ -200,6 +240,7 @@ class SearchCoordinator extends ScrapeUnit {
           status = 'توقف: ما ظهرت قائمة النتائج';
           _halted = true;
       _haltedByGoogle = true;
+          stopAll = true;
           break;
         }
       }
@@ -209,6 +250,7 @@ class SearchCoordinator extends ScrapeUnit {
         status = 'توقف: صفحة موافقة من جوجل';
         _halted = true;
       _haltedByGoogle = true;
+        stopAll = true;
         break;
       }
       // إلغاء المستخدم ليس خطأ — لا نُظهر "تعذر تحميل الصفحة" (بند 6.2).
@@ -303,11 +345,34 @@ class SearchCoordinator extends ScrapeUnit {
       // M7/الخطأ 6: إلغاء/توقف وسط المنطقة — لا يُحسب الفهرس تالياً.
       if (cancelled || _halted) {
         await state._saveJob('search', g);
+        stopAll = true;
         break;
       }
-      await state._saveJobThrottled('search', g + 1);
+      // 4أ-1: منطقة مزدحمة — تُقسم لأربع ربعيات وتُمسح فوراً.
+      if (si == 0 &&
+          subPts.length == 1 &&
+          points[p] != null &&
+          shouldSplitArea(
+              status: page.status,
+              stopReason: page.stopReason,
+              count: page.count)) {
+        _log('🧩 منطقة مزدحمة (' +
+            page.count.toString() +
+            ' نتيجة) — تقسيمها لأربع ربعيات',
+            phase: 'search',
+            level: 'warn');
+        subPts.addAll(splitQuadrants(points[p]!));
+      }
+      // الخطوة تكتمل فقط بعد كل ربعياتها — الاستئناف لا يفقد نصف منطقة.
+      await state._saveJobThrottled(
+          'search', si == subPts.length - 1 ? g + 1 : g);
       _notify();
-      if (!await state._afterGooglePage()) break;
+      if (!await state._afterGooglePage()) {
+        stopAll = true;
+        break;
+      }
+    }
+    if (stopAll) break;
     }
     // M7/الخطأ 5: مناطق فشلت بعد الجولة — وقفة قابلة للاستئناف لا اكتمال كاذب.
     if (failedAreas.isNotEmpty && !cancelled && !_halted) {

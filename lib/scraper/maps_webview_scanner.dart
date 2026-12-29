@@ -899,7 +899,9 @@ return JSON.stringify({url:location.href.slice(0,160),title:document.title,place
     String url, {
     required bool Function() isCancelled,
     String liteQuery = '',
-    int maxRounds = 25,
+    // 4أ-2: الحد 60 (كان 25) — والإيقاف الذكي يوقف مبكراً عند نهاية
+    // القائمة أو ثبات النتائج، فالحد الأعلى لا يكلّف شيئاً حين لا حاجة له.
+    int maxRounds = 60,
   }) async {
     if (!await _ensure()) return const SearchPage('init-error', '[]', '', 0);
     var loaded = false;
