@@ -453,7 +453,8 @@ group('parser fixtures', () {
       expect(MapsClient.stopReasonText('end-of-list'), 'وصلت نهاية القائمة');
       expect(MapsClient.stopReasonText('bottom-stable'), 'القاع بلا جديد');
       expect(MapsClient.stopReasonText('stable-5'), '5 جولات بلا جديد');
-      expect(MapsClient.stopReasonText('max-rounds'), 'الحد الأقصى 25 جولة');
+      // 4أ-2: حد التمرير صار 60 (كان 25).
+      expect(MapsClient.stopReasonText('max-rounds'), 'الحد الأقصى 60 جولة');
       expect(MapsClient.stopReasonText('cancelled'), 'أُلغي');
     });
 
