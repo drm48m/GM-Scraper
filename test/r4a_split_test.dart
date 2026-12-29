@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 
-import 'package:maps_lead_kit/state/search_coordinator.dart';
+// search_coordinator.dart ملف part — الدوال العليا تُستورد من المكتبة الأم.
+import 'package:maps_lead_kit/state/scraper_state.dart';
 
 void main() {
   group('4أ-1 — تقسيم المناطق الكثيفة', () {
