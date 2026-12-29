@@ -39,6 +39,11 @@ class PlaceDetails {
   final String reviews;
   final String category;
 
+  /// R4b: هاتف ثاني + ساعات العمل + Plus Code (يُقرأان من صفحة التفاصيل).
+  final String phone2;
+  final String hours;
+  final String plus;
+
   const PlaceDetails({
     this.ok = false,
     this.blocked = false,
@@ -48,6 +53,9 @@ class PlaceDetails {
     this.rating = '',
     this.reviews = '',
     this.category = '',
+    this.phone2 = '',
+    this.hours = '',
+    this.plus = '',
   });
 }
 
@@ -129,7 +137,7 @@ class MapsBrowser {
   /// instead of being filled with a wrong value.
   static const String _detailJs = r'''
 (function(){
-  var o={web:"",phone:"",addr:"",rating:"",reviews:"",cat:"",name:""};
+  var o={web:"",phone:"",addr:"",rating:"",reviews:"",cat:"",name:"",phone2:"",hours:"",plus:""};
   function nd(s){
     return (s||"")
       .replace(/[\u0660-\u0669]/g,function(c){return String(c.charCodeAt(0)-1632);})
@@ -156,6 +164,18 @@ class MapsBrowser {
       if(q) o.phone=attr(q,"aria-label");
     }
     o.phone=nd(o.phone);
+    try{
+      var tels=document.querySelectorAll('a[href^="tel:"]');
+      if(tels.length>1) o.phone2=nd((tels[1].getAttribute("href")||"").replace("tel:",""));
+    }catch(e2){}
+    try{
+      var hh=document.querySelector('[aria-label*="hours" i]')||document.querySelector('[aria-label*="ساعات"]');
+      if(hh) o.hours=((hh.innerText||hh.getAttribute("aria-label")||"")+"").replace(/\s+/g," ").trim().slice(0,200);
+    }catch(e2){}
+    try{
+      var pm=((document.body&&document.body.innerText)||"").match(/[0-9A-HJ-NP-Z]{4,7}\+[0-9A-Z]{2,3}/);
+      if(pm) o.plus=pm[0];
+    }catch(e2){}
     var a=document.querySelector('[data-item-id="address"]');
     if(a) o.addr=attr(a,"aria-label")||txt(a);
     if(!o.addr){
@@ -1156,6 +1176,9 @@ return JSON.stringify({url:location.href.slice(0,160),title:document.title,place
         rating: g('rating'),
         reviews: g('reviews'),
         category: g('cat'),
+        phone2: g('phone2'),
+        hours: g('hours'),
+        plus: g('plus'),
       );
     } catch (_) {
       return const PlaceDetails();

@@ -5,6 +5,7 @@ import 'package:share_plus/share_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../export/csv_exporter.dart';
+import '../export/export_columns.dart';
 import '../models/lead.dart';
 import '../state/scraper_state.dart';
 
@@ -68,7 +69,8 @@ class _ResultsScreenState extends State<ResultsScreen> {
     try {
       final path = await CsvExporter.save(state.leads,
           label: state.jobQuery + ' ' + state.jobCity,
-          phoneMark: state.settings.csvPhoneMark);
+          phoneMark: state.settings.csvPhoneMark,
+          hidden: await ExportColumns.loadHidden());
       if (CsvExporter.isPublicPath(path)) {
         _snack('انحفظ في مجلد Downloads/GM-Scraper — افتح مدير الملفات > التنزيلات');
       } else {
@@ -84,7 +86,8 @@ class _ResultsScreenState extends State<ResultsScreen> {
     try {
       final path = await CsvExporter.saveForShare(state.leads,
           label: state.jobQuery + ' ' + state.jobCity,
-          phoneMark: state.settings.csvPhoneMark);
+          phoneMark: state.settings.csvPhoneMark,
+          hidden: await ExportColumns.loadHidden());
       await Share.shareXFiles([XFile(path)], text: 'نتائج GM Scraper');
     } catch (e) {
       _snack('تعذرت المشاركة: $e');
@@ -96,10 +99,12 @@ class _ResultsScreenState extends State<ResultsScreen> {
     final label = state.jobQuery + ' ' + state.jobCity;
     try {
       if (share) {
-        final path = await CsvExporter.saveJsonForShare(state.leads, label: label);
+        final path = await CsvExporter.saveJsonForShare(state.leads,
+            label: label, hidden: await ExportColumns.loadHidden());
         await Share.shareXFiles([XFile(path)], text: 'نتائج GM Scraper (JSON)');
       } else {
-        final path = await CsvExporter.saveJson(state.leads, label: label);
+        final path = await CsvExporter.saveJson(state.leads,
+            label: label, hidden: await ExportColumns.loadHidden());
         _snack(CsvExporter.isPublicPath(path)
             ? 'انحفظ JSON في مجلد Downloads/GM-Scraper'
             : 'انحفظ JSON داخل مجلد التطبيق — استخدم المشاركة للوصول له');
@@ -298,6 +303,9 @@ class _LeadCard extends StatelessWidget {
             if (lead.phone.isNotEmpty) Text('الهاتف: ${lead.phone}'),
             if (lead.emails.isNotEmpty) Text('الإيميل: ${lead.emails}'),
             if (lead.website.isNotEmpty) Text('الموقع: ${lead.website}'),
+            // R4b: ساعات العمل + واتساب (تظهر دائماً — إخفاؤها بالتصدير فقط).
+            if (lead.hours.isNotEmpty) Text('العمل: ${lead.hours}'),
+            if (lead.whatsapp.isNotEmpty) Text('واتساب: +${lead.whatsapp}'),
             Wrap(spacing: 4, children: [
               if (lead.phone.isNotEmpty)
                 IconButton(

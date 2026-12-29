@@ -12,6 +12,7 @@ import 'package:wakelock_plus/wakelock_plus.dart';
 
 import '../core/task_handler.dart';
 import '../core/text_utils.dart';
+import '../core/whatsapp_utils.dart';
 import '../models/job_meta.dart';
 import '../models/lead.dart';
 import '../scraper/maps_client.dart';

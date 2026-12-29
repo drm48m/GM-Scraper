@@ -1,3 +1,5 @@
+import '../core/email_heuristics.dart';
+
 class Lead {
   String title;
   String phone;
@@ -26,6 +28,18 @@ class Lead {
   /// R4 «الكلمات المتعددة»: كل الكلمات التي اكتشفت هذا المكان
   /// (مفصولة بـ«;») — تُملأ وقت البحث وتُصدَّر بعمود source_keyword.
   String sourceKeywords;
+
+  /// R4b: أعمدة إضافية — كلها اختيارية بالتصدير (تُخفى بالإعدادات).
+  String phone2;
+  String whatsapp;
+  String hours;
+  String plusCode;
+  String lat;
+  String lng;
+
+  /// تاريخ/مدينة الجمع (ISO date + اسم المدينة).
+  String collectedAt;
+  String sourceCity;
 
   /// True once the place details page was read successfully.
   bool detailsDone;
@@ -58,6 +72,14 @@ class Lead {
     this.emailConfidence = 0,
     this.emailSource = '',
     this.sourceKeywords = '',
+    this.phone2 = '',
+    this.whatsapp = '',
+    this.hours = '',
+    this.plusCode = '',
+    this.lat = '',
+    this.lng = '',
+    this.collectedAt = '',
+    this.sourceCity = '',
     this.detailsDone = false,
     this.score = 0,
   });
@@ -82,6 +104,11 @@ class Lead {
     if (k.isEmpty || hasKeyword(k)) return;
     sourceKeywords = sourceKeywords.isEmpty ? k : sourceKeywords + ';' + k;
   }
+
+  /// R4b: الإيميل الأساسي — أول إيميل غير نفاية بالترتيب الظاهر، بلا
+  /// تفضيل اسم أو نطاق (طلب المستخدم — انظر email_heuristics.dart).
+  String get emailPrimary => pickPrimaryEmail(
+      emails.split(';').map((e) => e.trim()).where((e) => e.isNotEmpty).toList());
 
   /// Score = how complete the contact data is.
   /// email 40, phone 25, website 15, social 10, rating 10.
@@ -117,6 +144,12 @@ class Lead {
     if (o.youtube.isNotEmpty) youtube = o.youtube;
     if (o.x.isNotEmpty) x = o.x;
     if (o.fetchStatus.isNotEmpty) fetchStatus = o.fetchStatus;
+    if (o.phone2.isNotEmpty) phone2 = o.phone2;
+    if (o.whatsapp.isNotEmpty) whatsapp = o.whatsapp;
+    if (o.hours.isNotEmpty) hours = o.hours;
+    if (o.plusCode.isNotEmpty) plusCode = o.plusCode;
+    if (o.lat.isNotEmpty) lat = o.lat;
+    if (o.lng.isNotEmpty) lng = o.lng;
     detailsDone = detailsDone || o.detailsDone;
     updateScore();
   }
@@ -143,6 +176,15 @@ class Lead {
     'email_confidence',
     'email_source',
     'source_keyword',
+    'email_primary',
+    'phone2',
+    'whatsapp',
+    'hours',
+    'plus_code',
+    'lat',
+    'lng',
+    'collected_date',
+    'source_city',
   ];
 
   List<String> toCsvRow() => [
@@ -167,6 +209,15 @@ class Lead {
         emailConfidence.toString(),
         emailSource,
         sourceKeywords,
+        emailPrimary,
+        phone2,
+        whatsapp,
+        hours,
+        plusCode,
+        lat,
+        lng,
+        collectedAt,
+        sourceCity,
       ];
 
   Map<String, dynamic> toJson() => {
@@ -190,6 +241,15 @@ class Lead {
       'emailConfidence': emailConfidence,
       'emailSource': emailSource,
         'sourceKeywords': sourceKeywords,
+        'emailPrimary': emailPrimary,
+        'phone2': phone2,
+        'whatsapp': whatsapp,
+        'hours': hours,
+        'plusCode': plusCode,
+        'lat': lat,
+        'lng': lng,
+        'collectedAt': collectedAt,
+        'sourceCity': sourceCity,
         'detailsDone': detailsDone,
         'score': score,
       };
@@ -224,6 +284,14 @@ class Lead {
           : 0,
       emailSource: s('emailSource'),
       sourceKeywords: s('sourceKeywords'),
+      phone2: s('phone2'),
+      whatsapp: s('whatsapp'),
+      hours: s('hours'),
+      plusCode: s('plusCode'),
+      lat: s('lat'),
+      lng: s('lng'),
+      collectedAt: s('collectedAt'),
+      sourceCity: s('sourceCity'),
       detailsDone: j['detailsDone'] == true,
       score: rawScore is int ? rawScore : int.tryParse(rawScore.toString()) ?? 0,
     );

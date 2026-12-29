@@ -107,6 +107,13 @@ class MapsClient {
     return n;
   }
 
+  /// R4b: الإحداثيات من رابط المكان (!3d<lat>!4d<lng>) — [lat, lng] أو null.
+  static List<String>? coordsFromHref(String href) {
+    final c = _latLngRe.firstMatch(href);
+    if (c == null) return null;
+    return [c.group(1)!, c.group(2)!];
+  }
+
   /// Parses the JSON produced by the links script in the WebView.
   /// رقم هاتف دولي من نص حر.
   String _phoneFromText(String text) {
@@ -181,6 +188,11 @@ class MapsClient {
       if (rt2.isNotEmpty) lead.rating = rt2;
       final rv = (item['reviews'] ?? '').toString().trim();
       if (rv.isNotEmpty) lead.reviewCount = rv;
+      final co = coordsFromHref(href);
+      if (co != null) {
+        lead.lat = co[0];
+        lead.lng = co[1];
+      }
       out[key] = lead;
     }
     return out.values.toList();
@@ -214,7 +226,14 @@ class MapsClient {
       final name = _nameFromHref(href);
       if (!_isRealName(name)) continue;
       final key = placeKey(href, name);
-      out.putIfAbsent(key, () => {'id': key, 'title': name, 'url': href});
+      final co = coordsFromHref(href);
+      out.putIfAbsent(key, () => {
+            'id': key,
+            'title': name,
+            'url': href,
+            if (co != null) 'lat': co[0],
+            if (co != null) 'lng': co[1],
+          });
     }
     return out.values.toList();
   }
@@ -222,7 +241,12 @@ class MapsClient {
   /// يبني Lead من الصفوف على الخيط الرئيسي.
   static List<Lead> rowsToLeads(List<Map<String, String>> rows) => [
         for (final r in rows)
-          Lead(title: r['title']!, placeId: r['id']!, mapsUrl: r['url']!),
+          Lead(
+              title: r['title']!,
+              placeId: r['id']!,
+              mapsUrl: r['url']!,
+              lat: r['lat'] ?? '',
+              lng: r['lng'] ?? ''),
       ];
 
   static String _nameFromHref(String href) {

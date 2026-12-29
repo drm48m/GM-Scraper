@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:permission_handler/permission_handler.dart';
 
+import '../export/export_columns.dart';
 import '../models/lead.dart';
 
 /// Writes the CSV to the public Downloads folder.
@@ -21,9 +22,15 @@ class CsvExporter {
       path.startsWith('content://') ||
       path.startsWith('/storage/emulated/0/Download');
 
-  static String build(List<Lead> leads, {bool phoneMark = true}) {
+  static String build(List<Lead> leads,
+      {bool phoneMark = true, Set<String> hidden = const {}}) {
     final buf = StringBuffer();
-    buf.writeln(Lead.csvHeaders.map(_quote).join(','));
+    // R4b: الأعمدة المخفية تُستبعد — ولا يُحذف عمود من التسجيل أبداً.
+    final cols = <int>[
+      for (var i = 0; i < Lead.csvHeaders.length; i++)
+        if (!hidden.contains(Lead.csvHeaders[i])) i
+    ];
+    buf.writeln([for (final i in cols) _quote(Lead.csvHeaders[i])].join(','));
     final phoneIdx = Lead.csvHeaders.indexOf('phone');
     final seen = <String>{};
     for (final l in leads) {
@@ -41,7 +48,7 @@ class CsvExporter {
       }
       final row = l2.toCsvRow();
       final cells = <String>[];
-      for (var i = 0; i < row.length; i++) {
+      for (final i in cols) {
         cells.add(i == phoneIdx
             ? _phoneCell(row[i], phoneMark)
             : _quote(_safe(row[i])));
@@ -53,7 +60,7 @@ class CsvExporter {
 
   /// JSON export (مراجعة 2026-12) #11 — نفس منطق CSV: بلا قص ولا فلترة،
   /// وحذف التكرار بنفس المفتاح.
-  static String buildJson(List<Lead> leads) {
+  static String buildJson(List<Lead> leads, {Set<String> hidden = const {}}) {
     final seen = <String>{};
     final out = <Map<String, dynamic>>[];
     for (final l in leads) {
@@ -68,7 +75,15 @@ class CsvExporter {
             .where((e) => e.isNotEmpty)
             .join('; ');
       }
-      out.add(l2.toJson());
+      // R4b: نفس أعمدة CSV المفلترة — بلا حذف نهائي.
+      final m = l2.toJson();
+      final filtered = <String, dynamic>{};
+      for (final h in Lead.csvHeaders) {
+        if (hidden.contains(h)) continue;
+        final k = ExportColumns.jsonKey(h);
+        if (m.containsKey(k)) filtered[k] = m[k];
+      }
+      out.add(filtered);
     }
     return const JsonEncoder.withIndent('  ').convert(out);
   }
@@ -116,15 +131,18 @@ class CsvExporter {
   /// return a `content://` URI (MediaStore) which the share sheet cannot open
   /// as a file, and sharing should not drop another copy into Downloads.
   static Future<String> saveForShare(List<Lead> leads,
-      {bool phoneMark = true, String label = ''}) async {
-    return _writeShare('\uFEFF${build(leads, phoneMark: phoneMark)}',
+      {bool phoneMark = true,
+      String label = '',
+      Set<String> hidden = const {}}) async {
+    return _writeShare(
+        '\uFEFF${build(leads, phoneMark: phoneMark, hidden: hidden)}',
         _name(label));
   }
 
   /// مراجعة (2026-12) #11: نسخة JSON لورقة المشاركة.
   static Future<String> saveJsonForShare(List<Lead> leads,
-      {String label = ''}) async {
-    return _writeShare(buildJson(leads), _name(label, ext: 'json'));
+      {String label = '', Set<String> hidden = const {}}) async {
+    return _writeShare(buildJson(leads, hidden: hidden), _name(label, ext: 'json'));
   }
 
   static Future<String> _writeShare(String content, String name) async {
@@ -138,14 +156,18 @@ class CsvExporter {
   /// Saves the CSV and returns the location (a `content://` URI on Android
   /// 10+, a file path on older devices).
   static Future<String> save(List<Lead> leads,
-      {bool phoneMark = true, String label = ''}) async {
-    return _saveContent('\uFEFF${build(leads, phoneMark: phoneMark)}',
+      {bool phoneMark = true,
+      String label = '',
+      Set<String> hidden = const {}}) async {
+    return _saveContent(
+        '\uFEFF${build(leads, phoneMark: phoneMark, hidden: hidden)}',
         _name(label));
   }
 
   /// مراجعة (2026-12) #11: حفظ JSON بنفس مسار CSV (MediaStore ثم التنزيلات).
-  static Future<String> saveJson(List<Lead> leads, {String label = ''}) async {
-    return _saveContent(buildJson(leads), _name(label, ext: 'json'));
+  static Future<String> saveJson(List<Lead> leads,
+      {String label = '', Set<String> hidden = const {}}) async {
+    return _saveContent(buildJson(leads, hidden: hidden), _name(label, ext: 'json'));
   }
 
   static Future<String> _saveContent(String content, String name) async {

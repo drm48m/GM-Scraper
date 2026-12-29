@@ -105,6 +105,15 @@ class DetailsProcessor extends ScrapeUnit {
   void _applyDetails(Lead l, PlaceDetails d) {
     final phone = cleanPhone(d.phone);
     if (phone.isNotEmpty) l.phone = phone;
+    // R4b: الأعمدة الإضافية — هاتف ثاني، ساعات العمل، Plus Code، واتساب.
+    final phone2 = cleanPhone(d.phone2);
+    if (phone2.isNotEmpty && l.phone2.isEmpty) l.phone2 = phone2;
+    if (d.hours.isNotEmpty && l.hours.isEmpty) l.hours = d.hours;
+    if (d.plus.isNotEmpty && l.plusCode.isEmpty) l.plusCode = d.plus;
+    if (l.whatsapp.isEmpty) {
+      l.whatsapp = whatsappDigits(l.phone2.isNotEmpty ? l.phone2 : l.phone,
+          countryDial: settings.phoneCountryCode);
+    }
     if (d.web.isNotEmpty && !state._applySocialWebsite(l, d.web)) {
       final web = _cleanWeb(d.web);
       if (web.isNotEmpty) l.website = web;

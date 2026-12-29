@@ -10,6 +10,7 @@ import 'package:share_plus/share_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../export/csv_exporter.dart';
+import '../export/export_columns.dart';
 import '../models/job_meta.dart';
 import '../state/scraper_state.dart';
 import 'onboarding_screen.dart';
@@ -380,7 +381,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     try {
       final path = await CsvExporter.save(state.leads,
           label: job.query + ' ' + job.city,
-          phoneMark: state.settings.csvPhoneMark);
+          phoneMark: state.settings.csvPhoneMark,
+          hidden: await ExportColumns.loadHidden());
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
           content: Text(CsvExporter.isPublicPath(path)

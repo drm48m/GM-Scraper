@@ -2,7 +2,9 @@ import 'dart:io';
 
 import 'package:dio/dio.dart';
 
+import '../core/email_heuristics.dart';
 import '../core/selectors.dart';
+import '../core/whatsapp_utils.dart';
 import '../models/lead.dart';
 
 /// Reads a business website and extracts emails and social links.
@@ -63,6 +65,8 @@ class SiteScanner {
   static final RegExp _tiktokRe = RegExp(r'tiktok\.com/(@[\w.\-]+)');
   static final RegExp _ytRe =
       RegExp(r'youtube\.com/((?:@|c/|channel/|user/)[\w.\-]+)');
+  static final RegExp _waMeRe = RegExp(r'wa\.me/(\d{7,15})');
+
   static final RegExp _xRe =
       RegExp(r'(?:(?<![\w.\-])|(?<=www\.))(?:twitter|x)\.com/(\w+)');
 
@@ -228,6 +232,7 @@ class SiteScanner {
     lead.scanNote =
         'صفحات: ' + pagesOk.toString() + '/' + pagesTried.toString();
     lead.emails = _pick(emails, host, pinned);
+    if (lead.whatsapp.isEmpty) lead.whatsapp = whatsappDigits(lead.phone);
     _setEmailMeta(lead);
     lead.updateScore();
   }
@@ -238,6 +243,7 @@ class SiteScanner {
     final pinned = emails.keys.toSet();
     _collect(html, lead, emails, withSocials: withSocials);
     lead.emails = _pick(emails, _hostOf(lead.website), pinned);
+    if (lead.whatsapp.isEmpty) lead.whatsapp = whatsappDigits(lead.phone);
     _setEmailMeta(lead);
   }
 
@@ -278,6 +284,11 @@ class SiteScanner {
     if (lead.tiktok.isEmpty) lead.tiktok = _first(html, _tiktokRe, const {});
     if (lead.youtube.isEmpty) lead.youtube = _first(html, _ytRe, const {});
     if (lead.x.isEmpty) lead.x = _first(html, _xRe, _xBlocked);
+    // R4b: رقم واتساب من روابط wa.me بموقع الشركة.
+    if (lead.whatsapp.isEmpty) {
+      final w = _waMeRe.firstMatch(html);
+      if (w != null) lead.whatsapp = w.group(1)!;
+    }
   }
 
   String _prep(String html) {
@@ -308,6 +319,8 @@ class SiteScanner {
     if (e.length < 6 || e.length > 80) return false;
     if (!e.contains('@')) return false;
     if (isJunkEmail(e)) return false;
+    // R4b: نفايات مؤكدة فقط (نظام/نموذج/ملف) — لا حكم على الأسماء أو النطاق.
+    if (isConfirmedJunkEmail(e)) return false;
     final tld = e.split('.').last;
     if (_badTlds.contains(tld)) return false;
     return true;
@@ -553,10 +566,9 @@ class SiteScanner {
     int rank(MapEntry<String, bool> e) {
       // محفوظة = بيانات المستخدم: تبقى أولاً وخارج الترتيب.
       if (pinned.contains(e.key)) return -1;
-      final domain = e.key.split('@').last;
-      final same = host.isNotEmpty &&
-          (domain == host || domain.endsWith('.$host'));
-      return (same ? 0 : 2) + (e.value ? 0 : 1);
+      // R4b (طلب المستخدم): لا تفضيل للنطاق أو الاسم — المصداقية الوحيدة
+      // هي رابط mailto (الموقع صرّح به)، والباقي بالترتيب الظاهر.
+      return e.value ? 0 : 1;
     }
 
     list.sort((a, b) {

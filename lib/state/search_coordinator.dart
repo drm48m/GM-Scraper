@@ -286,6 +286,9 @@ class SearchCoordinator extends ScrapeUnit {
         }
         l.placeId = key;
         l.addSourceKeyword(kw);
+        // R4b: تاريخ ومدينة الجمع — تتبع كامل لكل صفّة.
+        l.collectedAt = DateTime.now().toIso8601String().substring(0, 10);
+        l.sourceCity = jobCity;
         if (_applyCache(l)) {
           cached++;
         } else {

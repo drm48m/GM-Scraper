@@ -6,6 +6,7 @@ import 'package:provider/provider.dart';
 import 'package:share_plus/share_plus.dart';
 
 import '../state/scraper_state.dart';
+import 'export_columns_dialog.dart';
 import 'onboarding_screen.dart';
 
 class SettingsScreen extends StatelessWidget {
@@ -59,6 +60,13 @@ class SettingsScreen extends StatelessWidget {
               },
               onChangeEnd: (_) => persist(),
             ),
+          ),
+          ListTile(
+            leading: const Icon(Icons.view_column),
+            title: const Text('أعمدة التصدير'),
+            subtitle:
+                const Text('اختر الأعمدة التي تظهر عند التصدير (CSV/JSON)'),
+            onTap: () => showExportColumnsDialog(context),
           ),
           const Divider(),
           const _Header('الحماية من الحظر'),
