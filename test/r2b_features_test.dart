@@ -19,8 +19,9 @@ void main() {
       final a = Lead(title: 'x', phone: '1', emails: 'a@x.com')..placeId = 'p';
       final b = Lead(title: 'y', phone: '1', emails: 'a@x.com')..placeId = 'p';
       final json = CsvExporter.buildJson([a, b]);
-      // مفتاح التكرار: placeId|phone|emails — النسختان متطابقتان به
-      expect('a@x.com'.allMatches(json), hasLength(1));
+      // مفتاح التكرار: placeId|phone|emails — النسختان متطابقتان به.
+      // (عدّ الصفوف لا نصوص الإيميل — emailPrimary مُشتق فيتكرر نصه عمداً)
+      expect(json.split('"placeId"').length - 1, 1);
     });
 
     test('النسخة المصدَّرة لا تمس الأصل (فواصل الإيميلات كما هي)', () {
