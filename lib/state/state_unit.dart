@@ -43,6 +43,11 @@ abstract class ScrapeUnit {
   set jobIndex(int v) => state.jobIndex = v;
   int get jobKeywordIndex => state.jobKeywordIndex;
   set jobKeywordIndex(int v) => state.jobKeywordIndex = v;
+  // —— ممرات الحفظ التلقائي (4د) ——
+  int get autoExportIndex => state.autoExportIndex;
+  set autoExportIndex(int v) => state.autoExportIndex = v;
+  List<String> get autoExportedIds => state.autoExportedIds;
+  set autoExportedIds(List<String> v) => state.autoExportedIds = v;
   int get freshCount => state.freshCount;
   set freshCount(int v) => state.freshCount = v;
   int get cachedCount => state.cachedCount;
