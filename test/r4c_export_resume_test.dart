@@ -32,7 +32,7 @@ void main() {
       expect(colRef(0), 'A');
       expect(colRef(25), 'Z');
       expect(colRef(26), 'AA');
-      expect(xmlEscape('a&b<c>'), 'a&b<c>');
+      expect(xmlEscape('a&b<c>'), 'a&amp;b&lt;c&gt;');
       final bytes = buildXlsx([
         ['<script>'],
       ]);

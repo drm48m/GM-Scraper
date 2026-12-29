@@ -23,11 +23,11 @@ String xmlEscape(String s) {
   for (final r in s.runes) {
     if (r == 9 || r == 10 || r == 13 || (r >= 32 && r != 0xFFFE && r != 0xFFFF)) {
       if (r == 38) {
-        b.write('&');
+        b.write('&amp;');
       } else if (r == 60) {
-        b.write('<');
+        b.write('&lt;');
       } else if (r == 62) {
-        b.write('>');
+        b.write('&gt;');
       } else if (r == 34) {
         b.writeCharCode(34);
       } else {
