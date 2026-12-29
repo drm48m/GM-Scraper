@@ -135,6 +135,17 @@ class SettingsScreen extends StatelessWidget {
             style: TextStyle(color: Colors.black54),
           ),
           SwitchListTile(
+            title: const Text('الحفظ التلقائي بالدفعة'),
+            subtitle: const Text(
+                'مجلد بتاريخ البحث + ملف مرقّم لكل دفعة + ملف مدموج عند الاكتمال'),
+            value: s.autoSnapshot,
+            onChanged: (v) {
+              s.autoSnapshot = v;
+              changed();
+              persist();
+            },
+          ),
+          SwitchListTile(
             title: const Text('الاستئناف التلقائي بعد فتح الحصة'),
             subtitle: const Text(
                 'المهمة تكمل نفسها تلقائياً عند وصول الحصة الجديدة'),

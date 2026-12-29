@@ -159,7 +159,7 @@ class CsvExporter {
       {bool phoneMark = true,
       String label = '',
       Set<String> hidden = const {}}) async {
-    return _saveContent(
+    return saveContent(
         '\uFEFF${build(leads, phoneMark: phoneMark, hidden: hidden)}',
         _name(label));
   }
@@ -167,10 +167,11 @@ class CsvExporter {
   /// مراجعة (2026-12) #11: حفظ JSON بنفس مسار CSV (MediaStore ثم التنزيلات).
   static Future<String> saveJson(List<Lead> leads,
       {String label = '', Set<String> hidden = const {}}) async {
-    return _saveContent(buildJson(leads, hidden: hidden), _name(label, ext: 'json'));
+    return saveContent(buildJson(leads, hidden: hidden), _name(label, ext: 'json'));
   }
 
-  static Future<String> _saveContent(String content, String name) async {
+  /// حفظ محتوى جاهز باسم صريح (تستعمله الوحدات المستقلة كـAutoSnapshot).
+  static Future<String> saveContent(String content, String name) async {
 
     // أندرويد 9 وما قبله: الكتابة المباشرة تحتاج إذن التخزين.
     try {

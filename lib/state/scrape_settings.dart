@@ -45,6 +45,9 @@ class ScrapeSettings {
   /// R4c: الاستئناف التلقائي بعد فتح الحصة.
   bool autoResumeQuota = true;
 
+  /// 4د: الحفظ التلقائي بالدفعة (مجلد بتاريخ البحث + ملفات مرقّمة + مدموج).
+  bool autoSnapshot = true;
+
   Future<void> load() async {
     try {
       final p = await SharedPreferences.getInstance();
@@ -63,6 +66,7 @@ class ScrapeSettings {
       csvPhoneMark = p.getBool('csvPhoneMark') ?? csvPhoneMark;
       phoneCountryCode = p.getString('phoneCountryCode') ?? phoneCountryCode;
       autoResumeQuota = p.getBool('autoResumeQuota') ?? autoResumeQuota;
+      autoSnapshot = p.getBool('autoSnapshot') ?? autoSnapshot;
       if (delayMaxMs < delayMinMs) delayMaxMs = delayMinMs;
       // تحصين بيانات (بند 5.4): قيم محفوظة فاسدة لا تعطّل الإعدادات.
       maxSites = max(1, maxSites);
@@ -92,6 +96,7 @@ class ScrapeSettings {
       await p.setBool('csvPhoneMark', csvPhoneMark);
       await p.setString('phoneCountryCode', phoneCountryCode);
       await p.setBool('autoResumeQuota', autoResumeQuota);
+      await p.setBool('autoSnapshot', autoSnapshot);
     } catch (_) {}
   }
 }

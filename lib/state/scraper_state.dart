@@ -22,6 +22,8 @@ import 'cache_repository.dart';
 import 'job_repository.dart';
 import 'estimate.dart';
 import 'job_log.dart';
+import '../export/auto_snapshot.dart';
+import '../export/export_columns.dart';
 import 'quota_auto_resume.dart';
 import 'scrape_settings.dart';
 
@@ -123,6 +125,10 @@ class ScraperState extends ChangeNotifier {
 
   /// R4c: الاستئناف التلقائي بعد فتح الحصة — مؤقت واحد فقط.
   final QuotaAutoResume autoResume = QuotaAutoResume();
+
+  /// 4د: الحفظ التلقائي — رقم الملف التالي + مفاتيح الشركات المصدَّرة.
+  int autoExportIndex = 1;
+  List<String> autoExportedIds = [];
   Future<void> _saveChain = Future.value();
   DateTime _lastSaveAt = DateTime.fromMillisecondsSinceEpoch(0);
 
@@ -623,6 +629,10 @@ class ScraperState extends ChangeNotifier {
       await browser.dispose();
       await siteBrowser.dispose();
       await _cacheLeads();
+      // 4د: الحفظ التلقائي بالدفعة (مجلد بتاريخ البحث) + الملف المدموج عند الاكتمال.
+      if (settings.autoSnapshot && leads.isNotEmpty) {
+        await _autoSnapshotNow(merged: jobPhase == 'done');
+      }
       try {
         await WakelockPlus.disable();
       } catch (_) {}
@@ -735,6 +745,49 @@ class ScraperState extends ChangeNotifier {
 
   Future<void> _cacheLeads() =>
       _cacheRepo.cacheLeads(leads, scanSites: settings.scanSites);
+
+  /// 4د: يصدّر الدفعة الجديدة (الشركات غير المصدَّرة) كملف مرقّم،
+  /// وعند [merged] يكتب الملف النهائي المدموج — بلا حذف للملفات المرقّمة.
+  Future<void> _autoSnapshotNow({required bool merged}) async {
+    try {
+      final folder = AutoSnapshot.folderLabel(
+          jobQuery, jobById(activeJobId)?.createdAt ?? DateTime.now());
+      final hidden = await ExportColumns.loadHidden();
+      final batch = [
+        for (final l in leads)
+          if (!autoExportedIds.contains(AutoSnapshot.keyOf(l))) l
+      ];
+      if (batch.isNotEmpty) {
+        final path = await AutoSnapshot.exportBatch(batch,
+            folder: folder, fileNo: autoExportIndex, hidden: hidden);
+        if (path.isNotEmpty) {
+          for (final l in batch) {
+            autoExportedIds.add(AutoSnapshot.keyOf(l));
+          }
+          _log('📁 الحفظ التلقائي — ملف ' +
+              autoExportIndex.toString() +
+              ': ' +
+              path.split('/').last +
+              ' (' +
+              batch.length.toString() +
+              ' نتيجة)',
+              phase: 'system');
+          autoExportIndex++;
+        }
+      }
+      if (merged && leads.isNotEmpty) {
+        final p = await AutoSnapshot.exportMerged(leads,
+            folder: folder, hidden: hidden);
+        if (p.isNotEmpty) {
+          _log('📁 الملف النهائي المدموج: ' + p.split('/').last,
+              phase: 'system', level: 'success');
+        }
+      }
+    } catch (e) {
+      _log('تحذير: فشل الحفظ التلقائي: ' + e.toString(),
+          level: 'warn', phase: 'system');
+    }
+  }
 
   Future<void> clearCache() async {
     await _cacheRepo.clear();

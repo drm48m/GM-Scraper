@@ -26,6 +26,8 @@ class JobManager extends ScrapeUnit {
     jobPhase = 'search';
     jobIndex = 0;
     jobKeywordIndex = 0;
+    autoExportIndex = 1;
+    autoExportedIds = [];
     freshCount = 0;
     cachedCount = 0;
     leads.clear();
@@ -110,6 +112,13 @@ class JobManager extends ScrapeUnit {
         jobIndex = (data['index'] is int) ? data['index'] as int : 0;
         jobKeywordIndex =
             (data['keywordIndex'] is int) ? data['keywordIndex'] as int : 0;
+        // 4د: عدادات الحفظ التلقائي (الملفات المرقّمة لا تتكرر بعد الاستئناف).
+        autoExportIndex =
+            (data['autoExportIndex'] is int) ? data['autoExportIndex'] as int : 1;
+        autoExportedIds = [
+          for (final v in ((data['autoExportedIds'] ?? []) as List))
+            v.toString()
+        ];
         freshCount = (data['freshCount'] is int) ? data['freshCount'] as int : 0;
         cachedCount = (data['cachedCount'] is int) ? data['cachedCount'] as int : 0;
         // بند 1.2: حقول البطاقة — الملفات القديمة بدونها = افتراضي.
@@ -298,6 +307,8 @@ class JobManager extends ScrapeUnit {
       'phase': phase,
       'index': index,
       'keywordIndex': jobKeywordIndex,
+      'autoExportIndex': autoExportIndex,
+      'autoExportedIds': autoExportedIds,
       'freshCount': freshCount,
       'cachedCount': cachedCount,
       'createdAt': meta?.createdAt.toIso8601String() ?? now.toIso8601String(),
