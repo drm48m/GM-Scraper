@@ -37,9 +37,13 @@ void main() {
         return (url.contains('contact') ? big('<p>c</p>') : home, '');
       });
       await scanner2.scan(lead);
-      final contactOpens =
-          opened.where((u) => u.contains('contact')).toList();
-      expect(contactOpens, hasLength(1), reason: contactOpens.join(', '));
+      // العدّ بالصفحة الموحّدة نفسها — لا نصّ الرابط (وإلا شمل
+      // contact-us/contact.html/contactus وهي صفحات مختلفة).
+      final contactOpens = opened
+          .where((u) =>
+              SiteScanner.normalizeTargetKey(u) == 'https://y.com/contact')
+          .toList();
+      expect(contactOpens, hasLength(1), reason: opened.join(', '));
     });
   });
 
