@@ -20,7 +20,9 @@ void main() {
     test('الاسم الآمن يحذف الرموز ويحدّد الطول', () {
       expect(AutoSnapshot.safeName('a/b:c*d'), 'a_b_c_d');
       expect(AutoSnapshot.safeName('x').length, 1);
-      expect(AutoSnapshot.safeName('كلمة-' * 30).length, lessThanOrEqualTo(40));
+      expect(
+          AutoSnapshot.safeName(List.filled(30, 'كلمة-').join('')).length,
+          lessThanOrEqualTo(40));
     });
 
     test('مفتاح الشركة: المعرف أو الاسم+الهاتف', () {
