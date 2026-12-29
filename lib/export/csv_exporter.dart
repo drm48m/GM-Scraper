@@ -159,7 +159,7 @@ class CsvExporter {
       try {
         final uri = await _channel.invokeMethod<String>(
           'saveCsv',
-          {'name': name, 'content': csv},
+          {'name': name, 'content': content},
         );
         if (uri != null && uri.isNotEmpty) return uri;
       } catch (_) {
