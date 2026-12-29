@@ -431,7 +431,13 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                       ' — المناطق ' +
                       job.areasDone.toString() +
                       ' من ' +
-                      job.areasTotal.toString()),
+                      job.areasTotal.toString() +
+                      (job.keywordCount > 1
+                          ? ' — كلمة ' +
+                              (job.keywordIndex + 1).toString() +
+                              ' من ' +
+                              job.keywordCount.toString()
+                          : '')),
                   // 4) التقدم + العدادات
                   Text(_phaseAr(job.phase) +
                       ' — شركات ' +
@@ -580,7 +586,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             textInputAction: TextInputAction.next,
             decoration: const InputDecoration(
               labelText: 'نوع النشاط',
-              hintText: 'مثال: عيادات أسنان',
+              hintText: 'مثال: عيادات أسنان، بيونير',
+              helperText:
+                  'يمكنك كتابة أكثر من كلمة مفصولة بفاصلة (،) — كل كلمة تُبحث على حدة وتُدمج النتائج',
               border: OutlineInputBorder(),
               prefixIcon: Icon(Icons.search),
             ),

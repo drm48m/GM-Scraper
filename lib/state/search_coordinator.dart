@@ -64,20 +64,19 @@ class SearchCoordinator extends ScrapeUnit {
       }
     }
 
-    // الإحداثيات تثبت المنطقة بدقة؛ صيغة "in المدينة" تدفع جوجل
-    // لإعادة صياغة الاستعلام وتبديل المنطقة — تُستخدم فقط بدون إحداثيات.
-    final searchQuery = (center != null || jobCity.isEmpty)
-        ? jobQuery
-        : jobQuery + ' in ' + jobCity;
+    // R4 «الكلمات المتعددة»: كل كلمة تُبحث على حدة بنفس الشبكة — والنتائج
+    // تُدمج بلا تكرار (نفس المكان بكلمتين = بطاقة واحدة بكلمتيه).
+    final keywords = parseKeywords(jobQuery);
     // Older saved jobs sometimes used the full Maps URL as placeId. Normalize
     // those identities before comparing new results, otherwise resuming a job
     // can add the same business a second time under its newer feature id.
-    final seen = <String>{};
+    // R4: خريطة الهوية ← المكان — الكلمات المتعددة تضيف كلمات لا بطاقات.
+    final byKey = <String, Lead>{};
     for (final lead in leads) {
       final key = _identityFor(lead);
       if (key.isNotEmpty) {
         lead.placeId = key;
-        seen.add(key);
+        byKey[key] = lead;
       }
     }
 
@@ -89,16 +88,38 @@ class SearchCoordinator extends ScrapeUnit {
                 (jobCity.isEmpty ? 'منطقة وحدة' : jobCity) +
                 ' — ' +
                 points.length.toString() +
-                ' منطقة بحث',
+                ' منطقة بحث' +
+                (keywords.length > 1
+                    ? ' × ' + keywords.length.toString() + ' كلمات'
+                    : ''),
         phase: 'prep',
         level: cityMissing ? 'warn' : 'info');
 
-    for (var p = startPoint; p < points.length; p++) {
+    // R4: خطوة مسطّحة = (كلمة × منطقة) — الاستئناف يبدأ من الخطوة المحفوظة.
+    final totalSteps = keywords.length * points.length;
+    for (var g = startPoint; g < totalSteps; g++) {
       if (cancelled || _halted) break;
-      status = 'البحث في خرائط جوجل (منطقة ${p + 1} من ${points.length})...';
-      progress = 0.05 + 0.35 * p / points.length;
+      final kwIdx = g ~/ points.length;
+      final p = g % points.length;
+      final kw = keywords[kwIdx];
+      jobKeywordIndex = kwIdx;
+      status = 'البحث في خرائط جوجل (كلمة ' +
+          (kwIdx + 1).toString() +
+          '/' +
+          keywords.length.toString() +
+          ' — منطقة ' +
+          (p + 1).toString() +
+          '/' +
+          points.length.toString() +
+          ')...';
+      progress = 0.05 + 0.35 * g / totalSteps;
       _notify();
 
+      // الإحداثيات تثبت المنطقة بدقة؛ صيغة "in المدينة" تدفع جوجل
+      // لإعادة صياغة الاستعلام وتبديل المنطقة — تُستخدم فقط بدون إحداثيات.
+      final searchQuery = (center != null || jobCity.isEmpty)
+          ? kw
+          : kw + ' in ' + jobCity;
       final pt = points[p];
       final url = MapsClient.buildSearchUrl(searchQuery,
           lat: pt?[0], lng: pt?[1], hl: settings.language);
@@ -108,7 +129,7 @@ class SearchCoordinator extends ScrapeUnit {
         _debug(browser.navDiagnostics() + '\n');
       }
       var page = state._usable(await state._searchWithRetry(browser, url,
-          liteQuery: jobQuery + (jobCity.isEmpty ? '' : ' in ' + jobCity)));
+          liteQuery: kw + (jobCity.isEmpty ? '' : ' in ' + jobCity)));
       if (page == null) break;
 
       // The result list sometimes does not render (slow page, layout change).
@@ -133,7 +154,7 @@ class SearchCoordinator extends ScrapeUnit {
         _log('🔄 إعادة محاولة — انتظار ثم إعادة الجلب', phase: 'search', level: 'warn');
         if (!waited) break;
         page = state._usable(await state._searchWithRetry(browser, url,
-            liteQuery: jobQuery + (jobCity.isEmpty ? '' : ' in ' + jobCity)));
+            liteQuery: kw + (jobCity.isEmpty ? '' : ' in ' + jobCity)));
       }
       if (page == null) break;
 
@@ -169,7 +190,7 @@ class SearchCoordinator extends ScrapeUnit {
           // halted. The report still shows how many areas were empty.
           _debug('منطقة ${p + 1}: تخطّي (ما ظهرت القائمة)\n');
           _noFeedStrikes = 0;
-          await state._saveJobThrottled('search', p + 1);
+          await state._saveJobThrottled('search', g + 1);
           _notify();
           if (!await state._afterGooglePage()) break;
           continue;
@@ -202,7 +223,7 @@ class SearchCoordinator extends ScrapeUnit {
                 ? ''
                 : ' [${browser.lastErrorDetail}]');
         // M7/الخطأ 5: منطقة فشلت تُسجَّل — لا تُحسب "خلصت" بصمت.
-        failedAreas.add(p);
+        failedAreas.add(g);
       }
 
       var found = maps.parseLinks(page.linksJson);
@@ -214,21 +235,28 @@ class SearchCoordinator extends ScrapeUnit {
       var dupSkipped = 0;
       for (final l in found) {
         final key = _identityFor(l);
-        if (key.isEmpty || !seen.add(key)) {
+        final existing = key.isEmpty ? null : byKey[key];
+        if (key.isEmpty || existing != null) {
+          // R4: المكان مكتشف بكلمة أخرى — نضيف الكلمة لا بطاقة ثانية.
+          existing?.addSourceKeyword(kw);
           dupSkipped++;
           continue;
         }
         l.placeId = key;
+        l.addSourceKeyword(kw);
         if (_applyCache(l)) {
           cached++;
         } else {
           fresh++;
         }
         leads.add(l);
+        byKey[key] = l;
       }
       freshCount += fresh;
       cachedCount += cached;
-      _log('📋 منطقة ' +
+      _log('📋 ' +
+          (keywords.length > 1 ? 'كلمة ' + kw + ' — ' : '') +
+          'منطقة ' +
           (p + 1).toString() +
           '/' +
           points.length.toString() +
@@ -274,10 +302,10 @@ class SearchCoordinator extends ScrapeUnit {
 
       // M7/الخطأ 6: إلغاء/توقف وسط المنطقة — لا يُحسب الفهرس تالياً.
       if (cancelled || _halted) {
-        await state._saveJob('search', p);
+        await state._saveJob('search', g);
         break;
       }
-      await state._saveJobThrottled('search', p + 1);
+      await state._saveJobThrottled('search', g + 1);
       _notify();
       if (!await state._afterGooglePage()) break;
     }

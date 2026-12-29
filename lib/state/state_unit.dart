@@ -41,6 +41,8 @@ abstract class ScrapeUnit {
   set jobPhase(String v) => state.jobPhase = v;
   int get jobIndex => state.jobIndex;
   set jobIndex(int v) => state.jobIndex = v;
+  int get jobKeywordIndex => state.jobKeywordIndex;
+  set jobKeywordIndex(int v) => state.jobKeywordIndex = v;
   int get freshCount => state.freshCount;
   set freshCount(int v) => state.freshCount = v;
   int get cachedCount => state.cachedCount;

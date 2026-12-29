@@ -23,6 +23,10 @@ class Lead {
   int emailConfidence;
   String emailSource;
 
+  /// R4 «الكلمات المتعددة»: كل الكلمات التي اكتشفت هذا المكان
+  /// (مفصولة بـ«;») — تُملأ وقت البحث وتُصدَّر بعمود source_keyword.
+  String sourceKeywords;
+
   /// True once the place details page was read successfully.
   bool detailsDone;
 
@@ -53,6 +57,7 @@ class Lead {
     this.mapsUrl = '',
     this.emailConfidence = 0,
     this.emailSource = '',
+    this.sourceKeywords = '',
     this.detailsDone = false,
     this.score = 0,
   });
@@ -64,6 +69,19 @@ class Lead {
       tiktok.isNotEmpty ||
       youtube.isNotEmpty ||
       x.isNotEmpty;
+
+  /// R4: هل اكتشفها هذا البحث بكلمة معينة؟ (بلا تفكير بالحالة).
+  bool hasKeyword(String kw) => sourceKeywords
+      .split(';')
+      .map((e) => e.trim().toLowerCase())
+      .contains(kw.trim().toLowerCase());
+
+  /// R4: يضيف كلمة الاكتشاف — بلا تكرار، وبالترتيب.
+  void addSourceKeyword(String kw) {
+    final k = kw.trim();
+    if (k.isEmpty || hasKeyword(k)) return;
+    sourceKeywords = sourceKeywords.isEmpty ? k : sourceKeywords + ';' + k;
+  }
 
   /// Score = how complete the contact data is.
   /// email 40, phone 25, website 15, social 10, rating 10.
@@ -124,6 +142,7 @@ class Lead {
     'maps_url',
     'email_confidence',
     'email_source',
+    'source_keyword',
   ];
 
   List<String> toCsvRow() => [
@@ -147,6 +166,7 @@ class Lead {
         mapsUrl,
         emailConfidence.toString(),
         emailSource,
+        sourceKeywords,
       ];
 
   Map<String, dynamic> toJson() => {
@@ -169,6 +189,7 @@ class Lead {
         'mapsUrl': mapsUrl,
       'emailConfidence': emailConfidence,
       'emailSource': emailSource,
+        'sourceKeywords': sourceKeywords,
         'detailsDone': detailsDone,
         'score': score,
       };
@@ -202,6 +223,7 @@ class Lead {
           ? j['emailConfidence'] as int
           : 0,
       emailSource: s('emailSource'),
+      sourceKeywords: s('sourceKeywords'),
       detailsDone: j['detailsDone'] == true,
       score: rawScore is int ? rawScore : int.tryParse(rawScore.toString()) ?? 0,
     );

@@ -28,6 +28,11 @@ class JobMeta {
   int areasDone;
   int areasTotal;
 
+  /// R4 «الكلمات المتعددة»: الكلمة الجارية (0 = الأولى) + عدد الكلمات —
+  /// لعرض «كلمة 2 من 4» بالبطاقة. الملفات القديمة = 0/1.
+  int keywordIndex;
+  int keywordCount;
+
   /// أعداد التقدير المتبقية لهذه المهمة (R2.3) — تُحدَّث بـ _saveJob.
   /// الملفات القديمة بدونها تُعامل كـ0 (لا تقدير قبل أول حفظ).
   int detailRemaining;
@@ -51,6 +56,8 @@ class JobMeta {
     this.stopReason = '',
     this.areasDone = 0,
     this.areasTotal = 1,
+    this.keywordIndex = 0,
+    this.keywordCount = 1,
     this.detailRemaining = 0,
     this.siteRemaining = 0,
     this.deepRemaining = 0,
@@ -78,6 +85,10 @@ class JobMeta {
         stopReason: (j['stopReason'] ?? '').toString(),
         areasDone: j['areasDone'] is int ? j['areasDone'] as int : 0,
         // الملفات القديمة بدون areasTotal = شبكة grid × grid (بند 1.2).
+        keywordIndex:
+            j['keywordIndex'] is int ? j['keywordIndex'] as int : 0,
+        keywordCount:
+            j['keywordCount'] is int ? j['keywordCount'] as int : 1,
         areasTotal: j['areasTotal'] is int
             ? j['areasTotal'] as int
             : (j['grid'] is int ? (j['grid'] as int) * (j['grid'] as int) : 1),
@@ -110,6 +121,8 @@ class JobMeta {
         'stopReason': stopReason,
         'areasDone': areasDone,
         'areasTotal': areasTotal,
+        'keywordIndex': keywordIndex,
+        'keywordCount': keywordCount,
         'detailRemaining': detailRemaining,
         'siteRemaining': siteRemaining,
         'deepRemaining': deepRemaining,

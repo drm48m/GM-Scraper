@@ -125,6 +125,21 @@ SocialMatch? classifySocialUrl(String raw) {
 
 /// يحذف علامات الاتجاه والأحرف غير المرئية التي تلصق من الحافظة
 /// (مثل U+200E/U+200F/U+200C/U+200D/U+FEFF) وتعطل استعلامات جوجل.
+/// R4 «الكلمات المتعددة»: يفصل استعلام البحث لكلمات عند الفاصلة
+/// (العربية «،» أو الإنجليزية «،») — بلا تكرار وبلا كلمات فارغة.
+/// كلمة واحدة تبقى كما هي (لا تغيير للوظيفة الحالية).
+List<String> parseKeywords(String query) {
+  final raw = stripInvisible(query);
+  final out = <String>[];
+  final seen = <String>{};
+  for (final part in raw.split(RegExp(r'[،,]'))) {
+    final k = part.trim();
+    if (k.isEmpty) continue;
+    if (seen.add(k.toLowerCase())) out.add(k);
+  }
+  return out.isEmpty ? [raw.trim()] : out;
+}
+
 String stripInvisible(String s) {
   final b = StringBuffer();
   for (final r in s.runes) {

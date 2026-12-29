@@ -95,6 +95,7 @@ class ScraperState extends ChangeNotifier {
   int jobGrid = 1;
   String jobPhase = 'done';
   int jobIndex = 0;
+  int jobKeywordIndex = 0;
 
   /// كل المهام المحفوظة + المهمة النشطة (بند 4).
   final List<JobMeta> jobs = [];

@@ -25,6 +25,7 @@ class JobManager extends ScrapeUnit {
     jobGrid = grid;
     jobPhase = 'search';
     jobIndex = 0;
+    jobKeywordIndex = 0;
     freshCount = 0;
     cachedCount = 0;
     leads.clear();
@@ -38,7 +39,8 @@ class JobManager extends ScrapeUnit {
             query: query,
             city: city,
             grid: grid,
-            areasTotal: grid < 1 ? 1 : grid * grid));
+            areasTotal: (grid < 1 ? 1 : grid * grid) *
+                parseKeywords(query).length));
     await _saveJob('search', 0);
     return true;
   }
@@ -106,6 +108,8 @@ class JobManager extends ScrapeUnit {
         ];
         jobPhase = (data['phase'] ?? 'done').toString();
         jobIndex = (data['index'] is int) ? data['index'] as int : 0;
+        jobKeywordIndex =
+            (data['keywordIndex'] is int) ? data['keywordIndex'] as int : 0;
         freshCount = (data['freshCount'] is int) ? data['freshCount'] as int : 0;
         cachedCount = (data['cachedCount'] is int) ? data['cachedCount'] as int : 0;
         // بند 1.2: حقول البطاقة — الملفات القديمة بدونها = افتراضي.
@@ -114,6 +118,8 @@ class JobManager extends ScrapeUnit {
           meta.googleInterpretedAs =
               (data['googleInterpretedAs'] ?? '').toString();
           meta.stopReason = (data['stopReason'] ?? '').toString();
+          meta.keywordIndex = jobKeywordIndex;
+          meta.keywordCount = parseKeywords(jobQuery).length;
           meta.areasDone = (data['areasDone'] is int) ? data['areasDone'] as int : 0;
           meta.areasTotal = (data['areasTotal'] is int)
               ? data['areasTotal'] as int
@@ -255,6 +261,8 @@ class JobManager extends ScrapeUnit {
     if (meta != null) {
       meta.phase = phase;
       meta.index = index;
+      meta.keywordIndex = jobKeywordIndex;
+      meta.keywordCount = parseKeywords(jobQuery).length;
       meta.totalLeads = leads.length;
       meta.withPhone = withPhone;
       meta.withEmail = withEmail;
@@ -262,7 +270,8 @@ class JobManager extends ScrapeUnit {
       meta.cachedCount = cachedCount;
       meta.updatedAt = now;
       // بند 1.2: حقول البطاقة — النطاق والتقدم وسبب التوقف.
-      meta.areasTotal = jobGrid < 1 ? 1 : jobGrid * jobGrid;
+      meta.areasTotal = (jobGrid < 1 ? 1 : jobGrid * jobGrid) *
+          parseKeywords(jobQuery).length;
       meta.areasDone = phase == 'search' ? index : meta.areasTotal;
       // R2.3: أعداد التقدير لكل مهمة — تُحفظ معها لعرض تقديرها هي.
       final counts = remainingCounts(leads);
@@ -288,6 +297,7 @@ class JobManager extends ScrapeUnit {
       'grid': jobGrid,
       'phase': phase,
       'index': index,
+      'keywordIndex': jobKeywordIndex,
       'freshCount': freshCount,
       'cachedCount': cachedCount,
       'createdAt': meta?.createdAt.toIso8601String() ?? now.toIso8601String(),
@@ -296,7 +306,8 @@ class JobManager extends ScrapeUnit {
       'googleInterpretedAs': meta?.googleInterpretedAs ?? '',
       'stopReason': meta?.stopReason ?? '',
       'areasDone': meta?.areasDone ?? 0,
-      'areasTotal': meta?.areasTotal ?? (jobGrid < 1 ? 1 : jobGrid * jobGrid),
+      'areasTotal': meta?.areasTotal ??
+          (jobGrid < 1 ? 1 : jobGrid * jobGrid) * parseKeywords(jobQuery).length,
       'detailRemaining': meta?.detailRemaining ?? 0,
       'siteRemaining': meta?.siteRemaining ?? 0,
       'deepRemaining': meta?.deepRemaining ?? 0,
