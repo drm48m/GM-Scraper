@@ -68,6 +68,10 @@ class JobMeta {
 
   bool get isDone => phase == 'done';
 
+  /// R4c: عدّادات «ناقص» — الشركات بلا إيميل/هاتف (مشتقة من العدادات).
+  int get missingEmail => totalLeads - withEmail;
+  int get missingPhone => totalLeads - withPhone;
+
   factory JobMeta.fromJson(Map<String, dynamic> j) => JobMeta(
         id: (j['id'] ?? '').toString(),
         query: (j['query'] ?? '').toString(),

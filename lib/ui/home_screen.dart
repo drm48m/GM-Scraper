@@ -14,6 +14,7 @@ import '../export/export_columns.dart';
 import '../models/job_meta.dart';
 import '../state/scraper_state.dart';
 import 'onboarding_screen.dart';
+import 'export_all_jobs_sheet.dart';
 import 'results_screen.dart';
 import 'settings_screen.dart';
 
@@ -452,6 +453,15 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                       job.freshCount.toString() +
                       '، من الكاش ' +
                       job.cachedCount.toString()),
+                  // R4c: عدّادات «ناقص» لكل مهمة.
+                  if (job.totalLeads > 0)
+                    Text('ناقص: ' +
+                        job.missingEmail.toString() +
+                        ' بلا إيميل · ' +
+                        job.missingPhone.toString() +
+                        ' بلا هاتف',
+                        style: const TextStyle(
+                            color: Colors.black54, fontSize: 12)),
                   // 5) التواريخ النسبية
                   Text(
                       'أُنشئت: ' +
@@ -538,7 +548,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                     job.withPhone.toString() +
                     ' — إيميل ' +
                     job.withEmail.toString() +
-                    ' — ' +
+                    ' — ناقص ' +
+                    job.missingEmail.toString() +
+                    ' بلا إيميل — ' +
                     _relTime(job.updatedAt)),
             const SizedBox(height: 8),
             Wrap(spacing: 8, runSpacing: 4, children: [
@@ -715,6 +727,15 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                       ),
                       icon: const Icon(Icons.list),
                       label: const Text('عرض النتائج'),
+                    ),
+                  ],
+                  // R4c: التصدير الشامل لكل المهام (CSV/JSON/Excel).
+                  if (!state.running && state.savedResultsJobs.isNotEmpty) ...[
+                    const SizedBox(height: 8),
+                    OutlinedButton.icon(
+                      onPressed: () => showExportAllJobsSheet(context, state),
+                      icon: const Icon(Icons.archive_outlined),
+                      label: const Text('تصدير شامل (كل المهام)'),
                     ),
                   ],
                 ],

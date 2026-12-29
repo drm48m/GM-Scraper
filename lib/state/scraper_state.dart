@@ -22,6 +22,7 @@ import 'cache_repository.dart';
 import 'job_repository.dart';
 import 'estimate.dart';
 import 'job_log.dart';
+import 'quota_auto_resume.dart';
 import 'scrape_settings.dart';
 
 export 'cache_repository.dart';
@@ -119,6 +120,9 @@ class ScraperState extends ChangeNotifier {
   /// توقفت المهمة لبلوغ حصة التفاصيل (بند 2.3) — لا يُخلط مع الحظر.
   bool _quotaStopped = false;
   bool _serviceHeld = false;
+
+  /// R4c: الاستئناف التلقائي بعد فتح الحصة — مؤقت واحد فقط.
+  final QuotaAutoResume autoResume = QuotaAutoResume();
   Future<void> _saveChain = Future.value();
   DateTime _lastSaveAt = DateTime.fromMillisecondsSinceEpoch(0);
 
@@ -175,6 +179,7 @@ class ScraperState extends ChangeNotifier {
     _heartbeat = null;
     _pushTimer?.cancel();
     _pushTimer = null;
+    autoResume.cancel();
     super.dispose();
   }
 
@@ -641,6 +646,16 @@ class ScraperState extends ChangeNotifier {
         } catch (_) {}
       }
       running = false;
+      // R4c: الاستئناف التلقائي بعد فتح الحصة — يُلغى بأي تشغيل جديد.
+      if (_quotaStopped && !cancelled && settings.autoResumeQuota) {
+        final at = quotaResumeAt;
+        _log('⏰ سيتم الاستئناف التلقائي عند فتح الحصة', phase: 'system');
+        autoResume.schedule(at,
+            onResume: () => resumeJob(),
+            guard: () => !running && !cancelled && jobPhase != 'done');
+      } else {
+        autoResume.cancel();
+      }
       _notify();
       await _pushNotification();
     }

@@ -134,6 +134,17 @@ class SettingsScreen extends StatelessWidget {
             'لما توصل الحد، المهمة بتتوقف وبتنحفظ، وإنت بتضغط "استئناف" بعد شوي.',
             style: TextStyle(color: Colors.black54),
           ),
+          SwitchListTile(
+            title: const Text('الاستئناف التلقائي بعد فتح الحصة'),
+            subtitle: const Text(
+                'المهمة تكمل نفسها تلقائياً عند وصول الحصة الجديدة'),
+            value: s.autoResumeQuota,
+            onChanged: (v) {
+              s.autoResumeQuota = v;
+              changed();
+              persist();
+            },
+          ),
           const Divider(),
           ExpansionTile(
             title: const Text('متقدم'),

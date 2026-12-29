@@ -42,6 +42,9 @@ class ScrapeSettings {
   /// مفتاح الدولة للأرقام المحلية (مثل 966 أو 970) — يُستخدم لزر الواتساب.
   String phoneCountryCode = '';
 
+  /// R4c: الاستئناف التلقائي بعد فتح الحصة.
+  bool autoResumeQuota = true;
+
   Future<void> load() async {
     try {
       final p = await SharedPreferences.getInstance();
@@ -59,6 +62,7 @@ class ScrapeSettings {
       noFeedAction = p.getString('noFeedAction') ?? noFeedAction;
       csvPhoneMark = p.getBool('csvPhoneMark') ?? csvPhoneMark;
       phoneCountryCode = p.getString('phoneCountryCode') ?? phoneCountryCode;
+      autoResumeQuota = p.getBool('autoResumeQuota') ?? autoResumeQuota;
       if (delayMaxMs < delayMinMs) delayMaxMs = delayMinMs;
       // تحصين بيانات (بند 5.4): قيم محفوظة فاسدة لا تعطّل الإعدادات.
       maxSites = max(1, maxSites);
@@ -87,6 +91,7 @@ class ScrapeSettings {
       await p.setString('noFeedAction', noFeedAction);
       await p.setBool('csvPhoneMark', csvPhoneMark);
       await p.setString('phoneCountryCode', phoneCountryCode);
+      await p.setBool('autoResumeQuota', autoResumeQuota);
     } catch (_) {}
   }
 }
