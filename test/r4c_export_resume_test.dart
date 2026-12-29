@@ -32,7 +32,8 @@ void main() {
       expect(colRef(0), 'A');
       expect(colRef(25), 'Z');
       expect(colRef(26), 'AA');
-      expect(xmlEscape('a&b<c>'), 'a&amp;b&lt;c&gt;');
+      expect(xmlEscape('a&b<c>'),
+          'a' + String.fromCharCode(38) + 'amp;' + 'b' + String.fromCharCode(38) + 'lt;' + 'c' + String.fromCharCode(38) + 'gt;');
       final bytes = buildXlsx([
         ['<script>'],
       ]);
