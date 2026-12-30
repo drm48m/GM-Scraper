@@ -37,6 +37,12 @@ void main() {
       final scanner = SiteScanner(fetcher: (url) async => (html, ''));
       final lead = Lead(title: 't', website: 'https://x.com');
       await scanner.scan(lead);
+      final probe = RegExp(r'\\+u([0-9a-fA-F]{4})').firstMatch(html);
+      print('::notice title=DBG::emails=' +
+          lead.emails.replaceAll('|', '/').replaceAll(String.fromCharCode(10), ' ') +
+          ' || len=' + html.length.toString() +
+          ' || hasAt=' + html.contains('@').toString() +
+          ' || regex=' + (probe == null ? 'NULL' : probe.group(0)!));
       expect(lead.emails, contains('info@fireprotection.com'));
     });
   });
