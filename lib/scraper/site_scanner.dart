@@ -305,10 +305,10 @@ class SiteScanner {
         .replaceAll('%40', '@');
     // إصلاح (2026-12-29): \uXXXX و\xXX تُفكّ لا تُمحى — إيميل الصفحة
     // المكتوب بصيغة \u0040 كان يضيع (كان الاستبدال يحوّله لفراغ).
-    out = out.replaceAllMapped(RegExp(r'\\u([0-9a-fA-F]{4})'), (m) {
+    out = out.replaceAllMapped(RegExp(r'\\+u([0-9a-fA-F]{4})'), (m) {
       return String.fromCharCode(int.parse(m.group(1)!, radix: 16));
     });
-    out = out.replaceAllMapped(RegExp(r'\\x([0-9a-fA-F]{2})'), (m) {
+    out = out.replaceAllMapped(RegExp(r'\\+x([0-9a-fA-F]{2})'), (m) {
       return String.fromCharCode(int.parse(m.group(1)!, radix: 16));
     });
     return out;

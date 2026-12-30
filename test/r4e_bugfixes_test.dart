@@ -31,7 +31,9 @@ void main() {
 
     test('إيميل مرمّز بـ \\u0040 داخل الصفحة يُستخرج (لا يُمحى)', () async {
       String big(String b) => '<html><body>' + b + ('x' * 400) + '</body></html>';
-      final html = big('تواصل: info\\u0040fireprotection.com');
+      final html = big('تواصل: info' +
+          String.fromCharCode(92) +
+          'u0040fireprotection.com');
       final scanner = SiteScanner(fetcher: (url) async => (html, ''));
       final lead = Lead(title: 't', website: 'https://x.com');
       await scanner.scan(lead);
