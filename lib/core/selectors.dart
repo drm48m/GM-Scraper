@@ -91,7 +91,7 @@ bool isTemplateLink(String s) {
 const List<String> kJunkEmailTokens = [
   'example.com',
   'domain.com',
-  'sentry',
+  'sentry.io',
   'wixpress',
   'schema.org',
   'godaddy',
@@ -104,18 +104,48 @@ const List<String> kJunkEmailTokens = [
   '@2x',
   'no-reply',
   'noreply',
-  'protection',
+  // إصلاح (2026-12-29): 'protection' كانت تقتل info@fireprotection.com —
+  // صارت فقط بأسماء حماية البريد المعروفة (email-protection).
+  'email-protection',
+  'email_protection',
+  'emailprotection',
 ];
 
+/// مطابقة اسمية: الرمز محاط بغير حرف/رقم أو طرفي النص —
+/// fireprotection.com لا تطابق protection (إصلاح 2026-12-29).
+bool _wordishContains(String haystack, String needle) {
+  var i = haystack.indexOf(needle);
+  while (i >= 0) {
+    final before = i == 0 ? '' : haystack[i - 1];
+    final afterI = i + needle.length;
+    final after = afterI >= haystack.length ? '' : haystack[afterI];
+    bool alnum(String c) {
+      if (c.isEmpty) return false;
+      final u = c.codeUnitAt(0);
+      return (u >= 48 && u <= 57) || (u >= 65 && u <= 90) || (u >= 97 && u <= 122);
+    }
+    if (!alnum(before) && !alnum(after)) return true;
+    i = haystack.indexOf(needle, i + 1);
+  }
+  return false;
+}
+
 bool isJunkEmail(String e) {
+  final at = e.indexOf('@');
+  if (at <= 0) return true;
+  final local = e.substring(0, at).toLowerCase();
+  final host = e.substring(at + 1).toLowerCase();
   for (final j in kJunkEmailTokens) {
     final d = j.toLowerCase();
     if (d.startsWith('.')) {
-      if (e.contains(d)) return true;
+      // امتدادات الملفات: بالمحلّي (logo.png@x.com) أو كنطاق وهمي (x.png).
+      if (local.contains(d) || host.endsWith(d)) return true;
     } else if (d.contains('.')) {
-      final host = e.split('@').last.toLowerCase();
+      // نطاقات المنصات: بالمضيف فقط (dot-boundaries كما هي).
       if (host == d || host.endsWith('.' + d)) return true;
-    } else if (e.contains(d)) {
+    } else if (_wordishContains(local, d)) {
+      // رموز اسمية: بالمحلّي وبالحدود اللفظية فقط — لا تُمس النطاقات
+      // الحقيقية (fireprotection.com ليست نفاية).
       return true;
     }
   }

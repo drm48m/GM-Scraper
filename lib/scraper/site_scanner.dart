@@ -185,11 +185,17 @@ class SiteScanner {
             hay.contains('تواصل') ||
             encoded.contains('%d8%aa%d9%88%d8%a7%d8%b5%d9%84') ||
             encoded.contains('%d8%a7%d8%aa%d8%b5%d9%84')) {
-          candidates.add(href);
-          if (!href.startsWith('http') && !href.startsWith('/')) {
+          if (href.startsWith('http') || href.startsWith('/')) {
+            candidates.add(href);
+          } else {
+            // إصلاح (2026-12-29): مسار نسبي — resolve فقط. اللصق المباشر
+            // كان يكرر المسار (clinic.com/ar + ar/contact ← ar/ar/ar = 404).
             try {
-              candidates.add(Uri.parse(working ?? '').resolve(href).toString());
-            } catch (_) {}
+              candidates.add(
+                  Uri.parse(working ?? '').resolve(href).toString());
+            } catch (_) {
+              candidates.add(href);
+            }
           }
         }
       }
@@ -292,13 +298,20 @@ class SiteScanner {
   }
 
   String _prep(String html) {
-    return html
-        .replaceAll(RegExp(r'\\u[0-9a-fA-F]{4}'), ' ')
-        .replaceAll(RegExp(r'\\x[0-9a-fA-F]{2}'), ' ')
+    var out = html
         .replaceAll('&#64;', '@')
         .replaceAll('&#x40;', '@')
         .replaceAll('&commat;', '@')
         .replaceAll('%40', '@');
+    // إصلاح (2026-12-29): \uXXXX و\xXX تُفكّ لا تُمحى — إيميل الصفحة
+    // المكتوب بصيغة \u0040 كان يضيع (كان الاستبدال يحوّله لفراغ).
+    out = out.replaceAllMapped(RegExp(r'\\u([0-9a-fA-F]{4})'), (m) {
+      return String.fromCharCode(int.parse(m.group(1)!, radix: 16));
+    });
+    out = out.replaceAllMapped(RegExp(r'\\x([0-9a-fA-F]{2})'), (m) {
+      return String.fromCharCode(int.parse(m.group(1)!, radix: 16));
+    });
+    return out;
   }
 
   String? _decodeCf(String hex) {

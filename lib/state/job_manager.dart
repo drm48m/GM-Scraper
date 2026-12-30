@@ -28,6 +28,8 @@ class JobManager extends ScrapeUnit {
     jobKeywordIndex = 0;
     autoExportIndex = 1;
     autoExportedIds = [];
+    failedAreas = [];
+    cityCenter = '';
     freshCount = 0;
     cachedCount = 0;
     leads.clear();

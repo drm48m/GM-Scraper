@@ -29,6 +29,18 @@ bool shouldSplitArea({
 class SearchCoordinator extends ScrapeUnit {
   SearchCoordinator(super.state);
 
+  /// إصلاح (2026-12-29) — عامة للاختبار: نقطة الاستئناف الآمنة —
+  /// لا يتجاوز الحفظ أقدم خطوة فاشلة ما زالت مفتوحة (الظل المحلي
+  /// كان يضيّعها فتُتخطّى بالاستئناف بعد الإلغاء/الانقطاع).
+  int safeResumeIndex(int current) {
+    if (failedAreas.isEmpty) return current;
+    var lowest = failedAreas.first;
+    for (final f in failedAreas) {
+      if (f < lowest) lowest = f;
+    }
+    return current < lowest ? current : lowest;
+  }
+
   Future<void> _phaseSearch(
       MapsClient maps, MapsBrowser browser, int startPoint) async {
     phaseLabel = 'البحث';
@@ -59,7 +71,6 @@ class SearchCoordinator extends ScrapeUnit {
     }
 
     if (center != null) cityCenter = '${center[0]},${center[1]}';
-    final failedAreas = <int>[]; // M7/الخطأ 5: مناطق فشلت — لا تُحسب خالصة.
     final points = <List<double>?>[];
     if (center == null) {
       points.add(null);
@@ -227,7 +238,7 @@ class SearchCoordinator extends ScrapeUnit {
           // halted. The report still shows how many areas were empty.
           _debug('منطقة ${p + 1}: تخطّي (ما ظهرت القائمة)\n');
           _noFeedStrikes = 0;
-          await state._saveJobThrottled('search', g + 1);
+          await state._saveJobThrottled('search', safeResumeIndex(g + 1));
           _notify();
           if (!await state._afterGooglePage()) {
             stopAll = true;
@@ -265,7 +276,7 @@ class SearchCoordinator extends ScrapeUnit {
                 ? ''
                 : ' [${browser.lastErrorDetail}]');
         // M7/الخطأ 5: منطقة فشلت تُسجَّل — لا تُحسب "خلصت" بصمت.
-        failedAreas.add(g);
+        if (!failedAreas.contains(g)) failedAreas.add(g);
       }
 
       var found = maps.parseLinks(page.linksJson);
@@ -343,11 +354,13 @@ class SearchCoordinator extends ScrapeUnit {
       if (page.status == 'ok') {
         _blockStrikes = 0;
         _noFeedStrikes = 0;
+        // إصلاح (2026-12-29): الخطوة نجحت — أزلها من الفاشلة إن كانت.
+        failedAreas.remove(g);
       }
 
       // M7/الخطأ 6: إلغاء/توقف وسط المنطقة — لا يُحسب الفهرس تالياً.
       if (cancelled || _halted) {
-        await state._saveJob('search', g);
+        await state._saveJob('search', safeResumeIndex(g));
         stopAll = true;
         break;
       }
@@ -368,7 +381,7 @@ class SearchCoordinator extends ScrapeUnit {
       }
       // الخطوة تكتمل فقط بعد كل ربعياتها — الاستئناف لا يفقد نصف منطقة.
       await state._saveJobThrottled(
-          'search', si == subPts.length - 1 ? g + 1 : g);
+          'search', safeResumeIndex(si == subPts.length - 1 ? g + 1 : g));
       _notify();
       if (!await state._afterGooglePage()) {
         stopAll = true;
