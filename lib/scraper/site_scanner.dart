@@ -37,7 +37,7 @@ class SiteScanner {
       if (uri.hasScheme) {
         final host =
             uri.host.toLowerCase().replaceFirst(RegExp(r'^www\.'), '');
-        var path = uri.path;
+        var path = uri.path.replaceAll(RegExp(r'/+'), '/');
         while (path.endsWith('/')) {
           path = path.substring(0, path.length - 1);
         }
@@ -213,7 +213,8 @@ class SiteScanner {
       for (final p in candidates) {
         final target = p.startsWith('http')
             ? p
-            : (p.startsWith('/') ? '$working$p' : '$working/' + p);
+            : (Uri.tryParse(working)?.resolve(p)?.toString() ??
+                (p.startsWith('/') ? '$working$p' : '$working/' + p));
         // مراجعة (2026-12) #2: مفتاح موحّد — نفس الصفحة بروابط مختلفة
         // (www / شرطة أخيرة / http مقابل https) تُفتح مرة واحدة فقط.
         if (!openedTargets.add(normalizeTargetKey(target))) {

@@ -280,6 +280,7 @@ class MapsClient {
       if (!seen.add(fid.toLowerCase())) continue;
       final start = max(0, m.start - 400);
       final end = min(text.length, m.end + 400);
+      if (end <= start) continue; // حارس دفاعي: start <= end دائماً
       // اختر أقرب اسم حقيقي للـ fid (ليس أول اسم بالنافذة).
       var name = '';
       var bestDist = 1 << 30;
