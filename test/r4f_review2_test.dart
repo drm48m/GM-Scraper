@@ -32,10 +32,8 @@ void main() {
     });
     final lead = Lead(title: 't', website: 'https://x.com');
     await scanner.scan(lead);
-    final contactFetches = fetched.where((u) => u.contains('contact')).length;
-    print('::notice title=FETCHED::' + fetched.join(' || ').replaceAll('|', '/'));
-    print('::notice title=KEYS::' +
-        fetched.map(SiteScanner.normalizeTargetKey).toSet().join(' || ').replaceAll('|', '/'));
+    final contactFetches =
+        fetched.where((u) => Uri.parse(u).path == '/contact').length;
     expect(contactFetches, 1, reason: 'fetched=' + fetched.join(', '));
     expect(lead.emails, contains('info@x.com'));
   });
